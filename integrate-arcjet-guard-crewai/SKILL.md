@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-crewai
 description: Integrate Arcjet Guard into official CrewAI — register process-wide PRE_TOOL_CALL with register_arcjet_hooks, or wrap a standalone BaseTool you call yourself with guard_tool. Use when asked to add Arcjet to CrewAI, LiteAgent, crew-injected tools, rate limit those tools, screen inbound messages before kickoff, or block prompt injection / PII. Official crewai only; not an npm CrewAI port and not LangChain Crew wrappers.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs official crewai>=1.15.3,<2 installed by the user, PyPI arcjet 1.0.0+, and a blocking Guard client (launch_arcjet_sync). There is no arcjet[crewai] extra.
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (Python 3.10 resolves to arcjet 1.5.0). Needs official crewai>=1.15.3,<2 installed by the user, PyPI arcjet 1.0.0+, and a blocking Guard client (launch_arcjet_sync). There is no arcjet[crewai] extra.
 metadata:
   author: arcjet
   type: core
@@ -96,7 +96,7 @@ Ask only what you cannot infer from the code; suggest defaults.
    swallows anything else and the tool runs.
 5. **`human_input` is HITL, not policy.**
 6. **Screen inbound with core `guard` / `guard_sync` before
-   `crew.kickoff`.** Core `guard()` fails open.
+   `crew.kickoff`.** Proceed only on `ALLOW`. With older versions, also reject `decision.has_failed_open()`.
 7. **Key rate limits on the authenticated caller**, not a model-supplied
    order id. `sanitize_tool_name` matches `Send Email` and `send_email`.
 8. **Do not hand-wrap every CrewAI tool with raw `guard()`.**
@@ -184,10 +184,8 @@ decision = aj.guard(
     label="message.received",
     rules=[inbound(user_text)],
 )
-if decision.conclusion == "DENY":
+if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise RuntimeError("message blocked")
-if decision.has_failed_open():
-    raise RuntimeError("inbound guard unavailable")
 
 crew.kickoff()
 unregister_arcjet_hooks(hooks)

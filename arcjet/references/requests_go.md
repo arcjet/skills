@@ -76,7 +76,7 @@ For rule selection and rate-limiting strategy comparisons, see [Choose protectio
 - `DetectPromptInjection` – pass untrusted user text with `WithDetectPromptInjectionMessage(...)`. No threshold option. Max 128 KiB per call; a LIVE rule denies larger text. Missing or empty text is an ERROR decision (fails open), so a forgotten message silently allows.
 - `Filter` – block by IP metadata, country, VPN/proxy/Tor, or request-local fields.
 
-`NewClient` and `WithRule` sort local Protect rules like JS: SensitiveInfo → Filter → Shield → RateLimit → Bot → Email → PromptInjection. Same-priority rules keep declaration order. Do not treat Go Protect as declaration-order evaluation. SensitiveInfo-first is a privacy property – it denies before another rule can forward the payload.
+`NewClient` and `WithRule` sort local Protect rules like JS: SensitiveInfo → Filter → Shield → RateLimit → Bot → Email → PromptInjection. Same-priority rules keep declaration order. Do not treat Go Protect as declaration-order evaluation. A local sensitive-info denial stops evaluation before a remote scanner receives the text. If text must stay on-device until it passes screening, run the local check separately and handle errors before sending it to a remote scanner.
 
 ## Sensitive information
 

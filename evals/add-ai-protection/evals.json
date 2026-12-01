@@ -5,7 +5,7 @@
       "id": 1,
       "name": "nextjs-chat",
       "prompt": "Users are finding ways to jailbreak our chatbot and it's costing us a fortune in API calls. Can you lock it down?",
-      "expected_output": "Installs @arcjet/next, creates a shared Arcjet client, adds detectPromptInjection(), sensitiveInfo(), tokenBucket(), and detectBot() via withRule(). Calls protect() with sensitiveInfoValue and detectPromptInjectionMessage before streamText(). Returns errors before opening stream.",
+      "expected_output": "Installs @arcjet/next, creates a shared Arcjet client, adds detectPromptInjection(), sensitiveInfo(), tokenBucket(), and detectBot() via withRule(). Calls protect() with sensitiveInfoValue and detectPromptInjectionMessage before streamText(). Returns errors before opening stream. Rejects a denial and returns 503 on an SDK error using isErrored() before forwarding the text.",
       "files": [
         "files/nextjs-chat/package.json",
         "files/nextjs-chat/app/api/chat/route.ts"
@@ -15,7 +15,7 @@
       "id": 2,
       "name": "express-openai",
       "prompt": "We need to stop people from sending credit card numbers and personal info through our AI chat endpoint.",
-      "expected_output": "Installs @arcjet/node, adds sensitiveInfo() with deny list for PII types, passes user message as sensitiveInfoValue to protect(). Calls protect() before opening the SSE stream. Handles denied decisions before res.write().",
+      "expected_output": "Installs @arcjet/node, adds sensitiveInfo() with deny list for PII types, passes user message as sensitiveInfoValue to protect(). Calls protect() before opening the SSE stream. Handles denied decisions before res.write(). Rejects a denial and returns 503 on an SDK error using isErrored() before forwarding the text.",
       "files": [
         "files/express-openai/package.json",
         "files/express-openai/src/server.ts"
@@ -25,7 +25,7 @@
       "id": 3,
       "name": "fastapi-langchain",
       "prompt": "I'm worried about prompt injection attacks on my LangChain chatbot. What can I do?",
-      "expected_output": "Installs the arcjet pypi package, creates an Arcjet client with detect_prompt_injection() and detect_bot() rules, calls protect() with detect_prompt_injection_message before starting the LangChain stream. Returns error response before opening StreamingResponse.",
+      "expected_output": "Installs the arcjet pypi package, creates an Arcjet client with detect_prompt_injection() and detect_bot() rules, calls protect() with detect_prompt_injection_message before starting the LangChain stream. Returns error response before opening StreamingResponse. Rejects a denial and returns 503 on an SDK error using is_error() before forwarding the text.",
       "files": [
         "files/fastapi-langchain/requirements.txt",
         "files/fastapi-langchain/main.py"
@@ -35,7 +35,7 @@
       "id": 4,
       "name": "nextjs-existing",
       "prompt": "We already have Arcjet set up for rate limiting but now we need AI-specific protections on our chat endpoint — prompt injection and PII filtering.",
-      "expected_output": "Reuses the existing lib/arcjet.ts client, imports detectPromptInjection and sensitiveInfo, adds them via withRule() in the route file. Passes sensitiveInfoValue and detectPromptInjectionMessage to protect(). Does NOT create a new Arcjet instance.",
+      "expected_output": "Reuses the existing lib/arcjet.ts client, imports detectPromptInjection and sensitiveInfo, adds them via withRule() in the route file. Passes sensitiveInfoValue and detectPromptInjectionMessage to protect(). Does NOT create a new Arcjet instance. Rejects a denial and returns 503 on an SDK error using isErrored() before forwarding the text.",
       "files": [
         "files/nextjs-existing/package.json",
         "files/nextjs-existing/lib/arcjet.ts",

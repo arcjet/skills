@@ -86,7 +86,7 @@
         "Configures detectPromptInjection() rule",
         "Calls guard() inline at each tool call site with a descriptive label (e.g. 'tools.<name>')",
         "Passes the user identifier as the rate limit key (not a hardcoded value)",
-        "Checks decision.conclusion === 'DENY' before proceeding",
+        "Allows only conclusion ALLOW before executing the operation",
         "Does not use the HTTP SDK (@arcjet/node or @arcjet/next)"
       ]
     },
@@ -107,7 +107,7 @@
         "Configures a rate limiting rule",
         "Configures detectPromptInjection() rule on untrusted text fields",
         "Calls guard() inline at each tool handler with a per-tool label",
-        "Checks decision.conclusion === 'DENY' before proceeding",
+        "Allows only conclusion ALLOW before executing the operation",
         "Does not use the HTTP SDK"
       ]
     },
@@ -115,7 +115,7 @@
       "id": 6,
       "name": "python-agent-tools",
       "prompt": "I have a Python AI agent that calls tools — can you add prompt injection protection and per-user rate limiting to the tool calls?",
-      "expected_output": "Retrieves a site key via the Arcjet CLI and writes it to an env file, adds arcjet to requirements.txt, creates a guard client at module scope using launch_arcjet (async, since this code uses AsyncOpenAI), configures a token bucket / sliding window rate limit and detect_prompt_injection rule, calls arcjet.guard() inline in handle_tool_call with a per-tool label and the user_id as the rate limit key, checks decision.conclusion for DENY.",
+      "expected_output": "Retrieves a site key via the Arcjet CLI and writes it to an env file, adds arcjet to requirements.txt, creates a guard client at module scope using launch_arcjet (async, since this code uses AsyncOpenAI), configures a token bucket / sliding window rate limit and detect_prompt_injection rule, calls arcjet.guard() inline in handle_tool_call with a per-tool label and the user_id as the rate limit key, requires conclusion ALLOW before running the tool.",
       "files": [
         "files/python-agent-tools/agent.py",
         "files/python-agent-tools/requirements.txt"
@@ -131,14 +131,14 @@
         "Configures a prompt injection detection rule",
         "Calls await arcjet.guard(...) inside handle_tool_call with a per-tool label",
         "Uses user_id as the rate limit key (not a hardcoded value)",
-        "Checks decision.conclusion for DENY"
+        "Allows only conclusion ALLOW before executing the operation"
       ]
     },
     {
       "id": 7,
       "name": "python-queue-worker",
       "prompt": "This worker pulls AI tasks off a queue and runs them through OpenAI. We've had cost spikes from abusive users. Add some protection.",
-      "expected_output": "Retrieves a site key via the Arcjet CLI and writes it to an env file, adds arcjet to requirements.txt, creates a guard client at module scope using launch_arcjet_sync (since process_task is a regular sync function), configures a token bucket rate limit keyed by user_id (and ideally detect_prompt_injection on the prompt), calls arcjet.guard() inline in process_task with a label like 'queue.process-task', uses task['user_id'] as the rate limit key, checks decision.conclusion for DENY before calling the model.",
+      "expected_output": "Retrieves a site key via the Arcjet CLI and writes it to an env file, adds arcjet to requirements.txt, creates a guard client at module scope using launch_arcjet_sync (since process_task is a regular sync function), configures a token bucket rate limit keyed by user_id (and ideally detect_prompt_injection on the prompt), calls arcjet.guard() inline in process_task with a label like 'queue.process-task', uses task['user_id'] as the rate limit key, requires conclusion ALLOW before calling the model.",
       "files": [
         "files/python-queue-worker/worker.py",
         "files/python-queue-worker/requirements.txt"
@@ -153,7 +153,7 @@
         "Configures a rate limiting rule",
         "Calls arcjet.guard() inside process_task with a descriptive label (e.g. 'queue.process-task')",
         "Uses task['user_id'] as the rate limit key",
-        "Checks decision.conclusion for DENY before calling the OpenAI client"
+        "Allows only conclusion ALLOW before calling the OpenAI client"
       ]
     },
     {
@@ -181,7 +181,7 @@
       "id": 9,
       "name": "go-queue-worker",
       "prompt": "This Go queue worker sends user prompts to an LLM. Add prompt-injection protection and a per-user token budget before each job runs.",
-      "expected_output": "Retrieves a site key via the Arcjet CLI and configures the worker process to export it, installs github.com/arcjet/arcjet-go with go get, creates a NewGuardClient and reusable GuardPromptInjection and GuardTokenBucket rules at package scope, calls Guard inside processJob with a hardcoded queue.process-job label, binds the prompt and user ID to the rule inputs, consumes job.TokenCost from the user budget, handles non-nil errors and HasFailedOpen for the chosen fallback policy, and blocks denied work before the model call.",
+      "expected_output": "Retrieves a site key via the Arcjet CLI and configures the worker process to export it, installs github.com/arcjet/arcjet-go with go get, creates a NewGuardClient and reusable GuardPromptInjection and GuardTokenBucket rules at package scope, calls Guard inside processJob with a hardcoded queue.process-job label, binds the prompt and user ID to the rule inputs, consumes job.TokenCost from the user budget, requires a nil Guard error and an allowed decision before the model call, and rejects HasFailedOpen on versions before Go PR #126.",
       "files": [
         "files/go-queue-worker/go.mod",
         "files/go-queue-worker/main.go"
@@ -196,7 +196,7 @@
         "Uses the job user ID as the rate limit key, consumes job.TokenCost, and scans the job prompt",
         "Handles a non-nil Guard error before inspecting the decision",
         "Checks decision.IsDenied() before the model call",
-        "Handles decision.HasFailedOpen() explicitly for the sensitive operation"
+        "Requires a nil Guard error and an allowed decision, and rejects HasFailedOpen when using pre-change Go versions"
       ]
     }
   ]

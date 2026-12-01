@@ -15,7 +15,7 @@ Pick the path from the installed `@tanstack/ai` major (peer admits both; the pac
 
 Three gotchas first:
 
-1. **Screen inbound before `chat()`.** There is no `guardInbound`. Middleware `onConfig` / `onChunk` and TanStack's own `contentGuardMiddleware` intercept config or streamed text, not user text as a policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails open: `ALLOW` is not proof the rules ran. Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardMiddleware` already defaults to that.
+1. **Screen inbound before `chat()`.** There is no `guardInbound`. Middleware `onConfig` / `onChunk` and TanStack's own `contentGuardMiddleware` intercept config or streamed text, not user text as a policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Proceed only on `ALLOW`. With `@arcjet/guard` before 1.17.0, also reject `decision.hasFailedOpen()`.
 2. **`needsApproval` / `defineInterrupt` / `onInterruptBoundary` is not a policy gate.** `needsApproval` / `defineInterrupt` / `onInterruptBoundary` / `onInterruptResolution` is human-in-the-loop. After a human yes, Guard still runs on the tool call. Same trap as Mastra `requireApproval`, Claude `canUseTool`, LangGraph `interrupt()`, OpenAI Agents `needsApproval`, Genkit `interrupt()`, and LangChain `humanInTheLoopMiddleware`. There is no `guardApproval` / `guardInterrupt`.
 3. **Deny inside `guardMiddleware` on the version's tool-gate hook.** Policy sits on `chat({ middleware })` only — do not wrap `tool({ execute })` with `guardTool` and do not throw from `execute` (TanStack swallows an `execute` throw into `{ error }` and drops the fields). Default DENY is `{ type: "skip", result: ArcjetDenialResult }` so the tool never runs and the model sees the payload. Optional `onDeny: "abort"` returns `{ type: "abort", reason }` and stops the chat run — the model does not get `ArcjetDenialResult`. `onDeny: "abort"` applies to real DENY only; unavailable stays skip. On 0.x, put Arcjet first in the `middleware` array (`onBeforeToolCall` is first-win; if `toolCacheMiddleware` skips first, Guard never runs). On 1.x, `onGuardToolCall` runs after those skips — a cache hit still answers without Guard. Inbound `guard()` before `chat()` does not brand tools and does not skip this gate. Do not also wrap with `@arcjet/guard/vercel-ai/v7`.
 
@@ -55,14 +55,8 @@ const decision = await arcjet.guard({
   rules: [inbound(userText)],
   ...tanstackAiContext({ context: appContext }),
 });
-if (decision.conclusion === "DENY") {
+if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
   throw new Error("message blocked");
-}
-// `guard()` fails open, so an ALLOW is not proof the rules ran. Gate
-// on `hasFailedOpen()` when this inbound site must fail closed. Omitting
-// that gate is legitimate if an outage must not stop the agent.
-if (decision.hasFailedOpen()) {
-  throw new Error("inbound guard unavailable");
 }
 
 const stream = chat({
