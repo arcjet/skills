@@ -6,7 +6,7 @@ Guard protects code paths that do not have an HTTP request – agent tool calls,
 
 ## Installation
 
-The current release is **`github.com/arcjet/arcjet-go` v1.4.0** (verified November 19, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. The examples assume the SDK includes the [fail-closed Guard change](https://github.com/arcjet/arcjet-go/pull/126). Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`.
 
@@ -24,7 +24,7 @@ var guard = must(arcjet.NewGuardClient(arcjet.GuardConfig{
 
 Creating the client inside a tool function means a new connection per call. `must(value, err)` is a startup helper; use the project's own pattern if it has one. Go does not load `.env` files; the process must export `ARCJET_KEY`. The key is an actor key (`ajkey_`), never a project key (`aj_prj_key_`).
 
-When `Key` is empty, `NewGuardClient` reads `ARCJET_KEY`. An explicit `Key` wins. That env fallback is intentional Go policy (same as `NewClient`), not a missing-key bug. JavaScript Guard never reads environment variables; Python Guard requires an explicit key. There is no `ARCJET_ENV` switch.
+When `Key` is empty, `NewGuardClient` reads `ARCJET_KEY`. An explicit `Key` wins. That env fallback is intentional Go policy (same as `NewClient`), not a missing-key bug. JavaScript Guard requires an explicit key; Python Guard requires an explicit key. There is no `ARCJET_ENV` switch.
 
 ### Rules at package scope
 
@@ -62,24 +62,23 @@ decision, err := guard.Guard(ctx, arcjet.GuardRequest{
 		promptScan.Text(userMessage),
 	},
 })
-if err != nil {
-	// Configuration/programmer errors can return a zero decision, so do not
-	// assume IsDenied or HasFailedOpen will catch every non-nil error.
-	return fmt.Errorf("arcjet guard: %w", err)
-}
-if decision.HasFailedOpen() {
-	// This sensitive operation chooses to fail closed.
-	return fmt.Errorf("arcjet guard failed open: %+v", decision.ErrorResults())
-}
-if decision.IsDenied() {
+if decision.IsDenied() && decision.Reason != arcjet.ReasonError {
 	if rateLimited := userLimit.DeniedResult(decision); rateLimited != nil {
 		return fmt.Errorf("rate limited")
 	}
 	return fmt.Errorf("blocked: %s", decision.Reason)
 }
+if err != nil {
+	return fmt.Errorf("arcjet guard: %w", err)
+}
+if !decision.IsAllowed() {
+	return fmt.Errorf("arcjet guard unavailable: %+v", decision.ErrorResults())
+}
 ```
 
-Labels are validated as slugs: ASCII letters of either case, digits, dash (`-`), dot (`.`), and underscore (`_`), starting and ending with a letter or digit, max 256 bytes. Matched case-sensitively. Uppercase needs v1.2.0. Prefer dash/dot in new labels. Check a label you build yourself with `ValidateGuardLabel`. A slug the service will not match reads as `ALLOW` with `HasFailedOpen()` false, so the guard does not run. `Capture` warns `AJ1023` and still sends.
+If the project is pinned to Go SDK v1.4.0 or an earlier release with `HasFailedOpen()`, also reject `decision.HasFailedOpen()` before proceeding.
+
+Labels are validated as slugs: ASCII letters of either case, digits, dash (`-`), dot (`.`), and underscore (`_`), starting and ending with a letter or digit, max 256 bytes. Matched case-sensitively. Uppercase needs v1.2.0. Prefer dash/dot in new labels. Check a label you build yourself with `ValidateGuardLabel`. A valid label with no published policy can return `ALLOW` with policy status `NOT_CONFIGURED`. If the action needs that policy, also require a non-nil `decision.PolicyEvaluation` with status `arcjet.GuardPolicyStatusApplied`. `Capture` warns `AJ1023` and still sends.
 
 ## Remote policy inputs
 
@@ -98,9 +97,9 @@ decision, err := guard.Guard(ctx, arcjet.GuardRequest{
 
 Constructors: `GuardPolicyServerString`, `GuardPolicyServerBoolean`, `GuardPolicyServerInteger` (`int64`), `GuardPolicyServerNumber` (`float64`), `GuardPolicyServerStringList`, `GuardPolicyLocalString`.
 
-- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`: `Guard` returns `ALLOW` with `HasFailedOpen()` true; `GuardAction` denies. An undeclared input is dropped with warning `AJ1060`.
+- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`. A required live check that cannot run blocks under the current contract. With v1.4.0, a direct call can return `ALLOW` with `HasFailedOpen()` true. An undeclared input is dropped with warning `AJ1060`.
 - Limits: 64 inputs per call, ~100 KB per server string, 256 items and ~100 KB per string list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed with `AJP1003`.
-- Server-side sensitive-info detection on a value over 2 KB can take up to 3 s. The default Guard deadline is 2 s, so give `ctx` a longer deadline or the call fails open first. At most two `SERVER` inputs over 2 KB per call (`AJP1004`). PHI types are server-side only.
+- Server-side sensitive-info detection on a value over 2 KB can take up to 3 s. The default Guard deadline is 2 s, so give `ctx` a longer deadline or the client can time out before the detector finishes. At most two `SERVER` inputs over 2 KB per call (`AJP1004`). PHI types are server-side only.
 - Threat-intel detector: at most 30 distinct hosts per call (`AJP1009`). A failed lookup scores `none` – pair it with an allow list.
 
 ## Rate limits and keys
@@ -114,8 +113,8 @@ An empty `Bucket` defaults to `default-token-bucket`, `default-fixed-window`, or
 ## Content scanning rules
 
 - `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Split long text. Optional `Billing` (`tokens`).
-- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. On published Go **v1.4.0** the field is absent – check installed types (merged on `main` in #123). Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
-- For both: gate on `decision.IsDenied() || decision.HasFailedOpen()`, never on a reason match alone. Empty text gives an error result.
+- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. The field is available in the current SDK. It was added after v1.4.0. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
+- For both: require `err == nil` and `decision.IsAllowed()`; also reject `decision.HasFailedOpen()` when supporting v1.4.0. Validate that there is text to scan when the action requires it.
 - `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **4,096** code points – raise it for long text. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
 - `GuardCustom` – runs your local function and reports the result. Keep it deterministic and side-effect free.
 - One `Guard` call evaluates at most 50 rules; the rest are `NOT_RUN` with warning `AJ1003`.
@@ -124,7 +123,7 @@ Go has no registration / free `guard()` API. Pass the client.
 
 ## Fail-closed helpers: `GuardAction`
 
-For a sensitive tool call or action, wrap it in `arcjet.GuardAction` instead of hand-writing the `HasFailedOpen()` gate. It calls Guard (always, even with no rules, under a 2 s deadline when `ctx` has none), denies with `*arcjet.GuardDeniedError`, fails closed with `*arcjet.GuardUnavailableError` when policy could not be evaluated, runs the function otherwise, and records one capture event whose metadata `outcome` is `success`, `degraded`, `denied`, `error`, or `unavailable`.
+For a sensitive tool call or action, wrap it in `arcjet.GuardAction` to apply the default availability policy and capture the outcome. It calls Guard (always, even with no rules, under a 2 s deadline when `ctx` has none), denies with `*arcjet.GuardDeniedError`, fails closed with `*arcjet.GuardUnavailableError` when policy could not be evaluated, runs the function otherwise, and records one capture event whose metadata `outcome` is `success`, `degraded`, `denied`, `error`, or `unavailable`.
 
 ```go
 out, err := arcjet.GuardAction(ctx, guard, arcjet.GuardActionPolicy{
@@ -134,7 +133,7 @@ out, err := arcjet.GuardAction(ctx, guard, arcjet.GuardActionPolicy{
 }, func(ctx context.Context) (Receipt, error) { return refundPayment(ctx, id) })
 ```
 
-Distinguish the two errors with `errors.As`. `OnGuardError: arcjet.OnGuardErrorAllow` opts a call site back into fail-open; a `DENY` still blocks, and so does `ErrGuardMisconfigured` (an unusable request). `Resolve func(ctx) (GuardActionInputs, error)` computes `Actor`, `Inputs`, and `Rules` per call; a `Resolve` error skips Guard and is governed by `OnGuardError`. Use `arcjet.NewGuardDenialResult(decision)` / `arcjet.NewGuardUnavailableResult()` when the caller is a model and needs a JSON result.
+Distinguish the two errors with `errors.As`. `OnGuardError: arcjet.OnGuardErrorAllow` allows an eligible availability failure at that call site. Service denials, completed live-rule denials, and `ErrGuardMisconfigured` still block. `Resolve func(ctx) (GuardActionInputs, error)` computes `Actor`, `Inputs`, and `Rules` per call; a `Resolve` error skips Guard and is governed by `OnGuardError`. Use `arcjet.NewGuardDenialResult(decision)` / `arcjet.NewGuardUnavailableResult()` when the caller is a model and needs a JSON result.
 
 For Microsoft Agent Framework for Go, load [integrate-arcjet-guard-agent-framework-go](../../integrate-arcjet-guard-agent-framework-go/SKILL.md) instead of wrapping tools by hand.
 
@@ -158,19 +157,9 @@ Call `Flush(ctx)` on shutdown (one-second deadline if `ctx` has none). `Close` f
 
 ## Errors vs warnings
 
-- `decision.HasFailedOpen()` is true when the decision is `ALLOW` only because a rule or the decision itself could not be processed. This is the fail-closed gate for sensitive operations.
-- `decision.ErrorResults()` returns the errored rule results for logging.
-- Each rule also exposes a per-rule `ErrorResult(decision)` accessor – the mirror of `DeniedResult(decision)` – returning that rule's `*ArcjetError` if it errored, else `nil`. Use it to attribute a fail-open to a specific rule (for example only block when the prompt-injection scan errored) instead of scanning `ErrorResults()`.
-- `decision.Warnings` holds diagnostics (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`, stripped metadata). They never change the conclusion and are **not shown in the Console** – log them, or a misnamed input goes unnoticed.
+A failed RPC, malformed response, unavailable policy, or incomplete required live rule yields a denial with `arcjet.ReasonError`. Transport failures also return the underlying Go error. A misconfigured request may return a zero decision and a non-nil error. Check both values, as in the example above. Dry-run results are diagnostic.
 
-```go
-if decision.HasFailedOpen() {
-	log.Printf("guard failed open: %+v", decision.ErrorResults())
-}
-for _, w := range decision.Warnings {
-	log.Printf("guard warning: [%s] %s", w.Code, w.Message)
-}
-```
+Use `decision.ErrorResults()` to log rule errors. Use `rule.ErrorResult(decision)` to attribute one to a specific rule. The compatibility method `decision.HasFailedOpen()` only detects a legacy allowed decision with failed evaluation, so it is false on a new error denial. Log `decision.Warnings` separately. Those warnings do not change the conclusion and are not shown in the Console.
 
 ## Correlation IDs
 

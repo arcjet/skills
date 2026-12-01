@@ -6,11 +6,11 @@ Request protection inspects HTTP requests – headers, IP, body – to enforce s
 
 **Version compatibility:**
 
-- **Python:** ≥ 3.11 for `arcjet` **1.6.0** (`requires-python` in `pyproject.toml`). On Python 3.10, pip installs **1.5.0**. Older than 3.10 fails to install – warn the user and stop.
+- **Python:** ≥ 3.11 for `arcjet` **1.7.0** (`requires-python` in `pyproject.toml`). On Python 3.10, pip installs **1.5.0**. Older than 3.10 fails to install – warn the user and stop.
 - **FastAPI / Flask:** no formal peer dependency – the SDK adapts to whatever request shape is passed (ASGI scope dict, Flask/Werkzeug `Request`, Django `HttpRequest`, or a pre-built `RequestContext`). The SDK's own tests run against `fastapi==0.135.1` and `flask==3.1.3`; very old releases of either may not expose the expected request attributes. FastAPI form fields need `python-multipart` or the app fails at startup.
 - **`libgcc`:** needed by the bundled WebAssembly runtime. Most Linux distributions include this by default, but Alpine Linux does not – run `apk add libgcc` first, otherwise `import arcjet` fails with `OSError: Error loading shared library libgcc_s.so.1`.
 
-> _Published PyPI release last verified: `arcjet` **v1.6.0** on **November 19, 2026** (Python ≥ 3.11). Nested metadata, Rampart, `ip_details.threat`, `with_rule()`, `protect_signup()`, required HTTP `mode=`, `set_rate_limit_headers`, local Protect priority, and the 2000 ms Decide timeout ship in 1.0.0+. Web Bot Auth (`SIGNED_BOT:` and signed catalog names) needs **1.5.0**. `CATEGORY:AI_AGENT` and `is_ai_agent` need **1.6.0**. `detect_prompt_injection(threshold=...)` is a `TypeError`. Check `requires-python` in [`pyproject.toml`](https://github.com/arcjet/arcjet-py/blob/main/pyproject.toml)._
+> _Published PyPI release last verified: `arcjet` **v1.7.0** (Python ≥ 3.11). Nested metadata, Rampart, `ip_details.threat`, `with_rule()`, `protect_signup()`, required HTTP `mode=`, `set_rate_limit_headers`, local Protect priority, and the 2000 ms Decide timeout ship in 1.0.0+. Web Bot Auth (`SIGNED_BOT:` and signed catalog names) needs **1.5.0**. `CATEGORY:AI_AGENT` and `is_ai_agent` need **1.6.0**. `detect_prompt_injection(threshold=...)` is a `TypeError`. Check `requires-python` in [`pyproject.toml`](https://github.com/arcjet/arcjet-py/blob/main/pyproject.toml)._
 
 ## Installation
 
@@ -122,7 +122,7 @@ Local Protect evaluation sorts by the JS priority table (same ranks as Go), not 
 | 7 | Prompt Injection (`detect_prompt_injection`) |
 | 100 | Unmapped types (sort last) |
 
-Same-priority rules keep declaration order – the three rate-limit factories share rank 4. Sensitive Info first is a privacy property: it denies before another rule can forward the payload.
+Same-priority rules keep declaration order – the three rate-limit factories share rank 4. A local sensitive-info denial stops the request before a remote scanner can receive the text. If text must stay on-device until it passes screening, run the local sensitive-info check separately and handle errors before sending text to a remote scanner.
 
 Rank 7 is listed for JS/Go parity only. `PromptInjectionDetection` is **not** evaluated locally today – Python does not run prompt injection in WASM on `protect()`. Do not assume a local PI deny.
 
@@ -172,7 +172,7 @@ def list_items():
 
 Order: reason-specific arms → **catch-all `is_denied()` → 403** → `is_error()`. The catch-all is required: remote rules and unknown reasons only reach it. Code that only checks `reason_v2.type == "BOT"` lets a remote-rule denial through.
 
-`decision.is_error()` means evaluation failed and the SDK failed open (`is_denied()` is `False`). On routes that send text to a model or screen PII (`detect_prompt_injection`, `detect_sensitive_info`), **fail closed**: log and return 503. On Shield / bot / rate-limit routes, logging and allowing is acceptable.
+`decision.is_error()` means a check could not complete. On an error decision, both `is_allowed()` and `is_denied()` are false. With `fail_open=False`, transport failures raise `ArcjetTransportError`; you still need to check `is_error()` for rule failures. On routes that send text to a model or screen PII (`detect_prompt_injection`, `detect_sensitive_info`), **fail closed**: log and return 503. On Shield / bot / rate-limit routes, logging and allowing is acceptable.
 
 ```python
 if decision.is_denied():
@@ -183,6 +183,8 @@ if decision.is_error():
     logging.error("arcjet error: %s", decision.reason_v2)
     return JSONResponse({"error": "Service unavailable"}, status_code=503)
 ```
+
+In 1.7.0, a failed live sensitive-info scan can turn an otherwise allowed request into an error decision. A known denial still blocks, including a prohibited finding from a partial scan. Dry-run failures are recorded without changing the conclusion.
 
 ### Sensitive info on Rampart
 
@@ -199,11 +201,13 @@ decision = await aj.protect(request, sensitive_info_value=body["message"])
 ```
 
 - `rampart(RampartOptions(...))`: `threshold` (0.5), `max_input_chars`, `providers` (`("CPUExecutionProvider",)`), `recognizers`, `model_path`. `rampart_entities` lists every type the model detects.
-- Custom detection: `RampartOptions(recognizers=(*default_recognizers, my_fn))`; a recognizer returns `DetectedSpan`s (code-point offsets) and wins over the model where they overlap. `recognizers=()` means model only. The `detect=` / `context_window_size=` arguments are ignored by Rampart.
+- Custom detection: `RampartOptions(recognizers=(*default_recognizers, my_fn))`; a recognizer returns `DetectedSpan`s (code-point offsets) and wins over the model where they overlap. `recognizers=()` disables optional recognizers. Native card detection still runs in 1.7.0+; `credit_card_recognizer` is deprecated and has been removed from `default_recognizers`. The `detect=` / `context_window_size=` arguments are ignored by Rampart.
 - **Length limit:** Rampart denies input over `max_input_chars` (default 100,000 code points) **without scanning any of it** – it never scans a prefix and lets the rest through. The denial has an ERROR reason: `decision.is_denied()` and `reason_v2.type == "ERROR"` are true, the sensitive-info reason is false, so an arm that checks only the sensitive-info reason lets it through – keep the catch-all deny. Optionally answer 413. `DRY_RUN` logs a warning and doesn't deny. The limit must be a positive integer; there is no unlimited setting. For longer text or PHI, use the server-side detector (`SERVER` input, ~100 KB per value). Don't add your own length pre-check. A custom backend declares its own limit with a `max_input_chars` attribute. Calling the backend's `detect()` directly still scans only the prefix – treat that as incomplete.
 - Inference runs synchronously and blocks the request, even in async `arcjet()`. The first call loads the model and is slow.
 - On-device detection covers the version-1 entity types only. PHI types (`MEDICAL_RECORD_NUMBER`, `HEALTH_PLAN_BENEFICIARY_NUMBER`, …) need the server-side detector in a Guard policy.
 - The SDK sends Arcjet each finding's entity type and position, not the matched text.
+
+Starting in 1.7.0, sensitive-info configuration rejects unknown names unless you provide a custom detector or backend. Names that resemble built-in entities are rejected even with custom detection. Use the exact built-in names. The built-in email detector requires a domain with a dot or a bracketed address literal. Match addresses like `user@localhost` with custom detection if the app accepts them.
 
 ### Correlation IDs
 
@@ -317,7 +321,7 @@ As of `arcjet` 1.0.0, the request-based SDK still carries a few deprecated bits.
 
 In **1.0.0**, `detect_prompt_injection(threshold=...)` is **removed**, not deprecated. Passing `threshold` raises `TypeError`. The server never honored it. New configs are `detect_prompt_injection(mode=Mode.LIVE)` – `mode` is required; omitting it is a `TypeError`. Drop leftover `threshold` from existing configs; unlike older JS cores that ignored leftover `threshold`, Python throws.
 
-> _Deprecations last verified against the published `arcjet` v1.6.0 on **November 19, 2026**. Before relying on these items, grep the installed package for `@deprecated` markers – see [`src/arcjet/_decision.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_decision.py), [`src/arcjet/_dataclasses.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_dataclasses.py), and [`src/arcjet/_rules.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_rules.py)._
+> _Deprecations last verified against the published `arcjet` v1.7.0. Before relying on these items, grep the installed package for `@deprecated` markers – see [`src/arcjet/_decision.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_decision.py), [`src/arcjet/_dataclasses.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_dataclasses.py), and [`src/arcjet/_rules.py`](https://github.com/arcjet/arcjet-py/blob/main/src/arcjet/_rules.py)._
 
 ## Key patterns
 

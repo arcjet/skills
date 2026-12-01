@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-langchain-py
 description: Integrate Arcjet Guard into Python LangChain — wrap a BaseTool you call with guard_tool, put ArcjetMiddleware + ToolPolicy on create_agent, or observe a chain with ArcjetCaptureHandler. Use when asked to add Arcjet to LangChain, create_agent, langchain-core tools, rate limit those tools, screen inbound messages, or block prompt injection / PII. This is Python LangChain, not LangChain JS createAgent and not LangGraph JS.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs PyPI arcjet 1.0.0+. A BaseTool you call needs arcjet[langchain] (langchain-core>=1.2.5,<2). create_agent needs arcjet[langchain-agents] (langchain>=1.3,<2, langgraph>=1.2,<2).
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (Python 3.10 resolves to arcjet 1.5.0). Needs PyPI arcjet 1.0.0+. A BaseTool you call needs arcjet[langchain] (langchain-core>=1.2.5,<2). create_agent needs arcjet[langchain-agents] (langchain>=1.3,<2, langgraph>=1.2,<2).
 metadata:
   author: arcjet
   type: core
@@ -42,9 +42,7 @@ raises and names that extra.
 
 There is no inbound helper. Put prompt-injection (and other inbound rules)
 in the application with core `aj.guard(...)` before `ainvoke` / `invoke`.
-Core `guard()` fails open: `ALLOW` is not proof the rules ran. Gate on
-`decision.has_failed_open()` when this call site must fail closed.
-`guard_tool` / `ArcjetMiddleware` already default to that.
+Proceed only on `ALLOW`. On arcjet 1.7.0+, an incomplete required live check produces `DENY` with reason `ERROR`. With earlier versions, also reject `decision.has_failed_open()`.
 
 ## Capture handlers never block
 
@@ -206,10 +204,8 @@ decision = await aj.guard(
     label="message.received",
     rules=[inbound(user_text)],
 )
-if decision.conclusion == "DENY":
+if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise RuntimeError("message blocked")
-if decision.has_failed_open():
-    raise RuntimeError("inbound guard unavailable")
 ```
 
 Keep a whole run on one Sequence with

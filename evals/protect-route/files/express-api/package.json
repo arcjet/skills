@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts"
+    "dev": "node --watch src/index.ts"
   },
   "dependencies": {
     "express": "^5.1.0"

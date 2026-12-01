@@ -28,6 +28,8 @@ Python Guard adapters for LangChain, CrewAI, OpenAI Agents, Claude Agent SDK, Cl
 
 ### Step 1: Check language support
 
+For coding-agent hooks, follow the hook setup in Step 3. For employee AI inventory, follow the [Discovery deployment guide](https://docs.arcjet.com/shadow-ai/deploy/). These workflows skip application SDK installation and actor-key bootstrap.
+
 If the project's server-side code is not JavaScript, TypeScript, Python, or Go → tell the user in chat that Arcjet doesn't support their language yet. Don't modify the project, don't write a `NOTES.md`, don't invent a package. Just say it and stop.
 
 ### Step 2: Get an `ARCJET_KEY` into the project's env file
@@ -50,9 +52,10 @@ npx -y @arcjet/cli@latest auth status        # is the user already signed in?
 npx -y @arcjet/cli@latest auth login         # browser device flow, see references/cli.md
 
 npx -y @arcjet/cli@latest teams list --output json
+npx -y @arcjet/cli@latest projects list --team-id <team_id> --output json
 npx -y @arcjet/cli@latest sites list --team-id <team_id> --output json
 # if no suitable site exists – previews and exits 4; show the user `changes`, then run `confirmCommand`:
-npx -y @arcjet/cli@latest sites create --team-id <team_id> --name "<project>"
+npx -y @arcjet/cli@latest sites create --team-id <team_id> --project-id <project_id> --name "<actor>"
 
 npx -y @arcjet/cli@latest sites get-key --site-id <site_id> --output json --fields key
 ```
@@ -65,7 +68,7 @@ See [references/cli.md](references/cli.md) for install options beyond `npx`, age
 
 #### Install the SDK with the project's package manager
 
-Once you know which SDK you need (see Step 3), install it with the package manager the project already uses: `npm install`, `pnpm add`, `yarn add`, `bun add`, `pip install`, `uv add`, `poetry add`, or `go get`. Don't hand-edit `package.json` / `requirements.txt` / `go.mod` and guess a version: typed versions go stale (`@arcjet/next` is currently `1.16.0`; Python `arcjet` is `1.6.0`; Go must use a module tag, not a copied pseudo-version), and the lockfile/module metadata won't get updated. Let the package manager pick the real version and pin it.
+Once you know which SDK you need (see Step 3), install it with the package manager the project already uses: `npm install`, `pnpm add`, `yarn add`, `bun add`, `pip install`, `uv add`, `poetry add`, or `go get`. Let the package manager resolve the published version and update both the manifest and lockfile. For Go, prefer the published module tag.
 
 ### Step 3: Detect protection type and read the reference
 
@@ -84,14 +87,14 @@ A single project can use both – for example, request-based on API routes and G
 **Coding-agent hooks are a third path** (Claude Code, GitHub Copilot, Codex, Cursor, Muse Code). There is no SDK and no `guard()` call. Publish a coding-agent policy from a Console starter, attached to **Execute on** (Tool call, Prompt, or Model switch); publishing turns it on. Install the hooks from the vendor's page under https://docs.arcjet.com/coding-agents – copy the template, do not invent URLs. Hooks take the project key (`aj_prj_key_`, `arcjet projects get-key`) or an actor key.
 
 - Don't add a `matcher`, a `label`, or `?surface=` to the template. A matcher hides calls from the policy; managed settings reach every surface, so a hard-coded `cli` mislabels traffic.
-- Don't read "no denials" as "working". Claude Code and Copilot HTTP hooks fail open on a timeout, network error, or any non-2xx including `401`. Codex, Cursor, and Muse Code fail closed – a wrong key denies everything.
-- Copilot can't enforce a prompt denial. Don't install Copilot hooks in VS Code (no HTTP hooks).
+- Don't read "no denials" as "working". Claude Code and Copilot HTTP hooks generally fail open on timeout, network errors, or non-2xx responses. Claude Code blocks a model switch if its `PreModelSwitch` hook times out. The documented command wrappers for Codex, Cursor, and Muse Code fail closed. See the [hook behavior reference](https://docs.arcjet.com/coding-agents/hooks/).
+- Install Copilot HTTP hooks for the CLI and cloud surfaces. They record prompts and enforce tool policy. Cursor Cloud runs tool hooks only.
 - Don't run hooks and OpenTelemetry or Compliance ingest into the same project – sessions are ingested twice.
 - Claude Code cloud sessions need `decide.arcjet.com` in the environment's allowed domains.
 
 **Common misclassifications to watch for:**
 
-- **MCP servers**: the word "server" is misleading. MCP tools don't receive HTTP requests – they're invoked by an MCP client over stdio or SSE. Use **Guard**, not request-based.
+- **MCP servers**: Use **Guard** at each tool invocation regardless of its transport. For Streamable HTTP, add request protection at the HTTP route if it also needs network-level protection.
 - **Background jobs / queue consumers**: no HTTP request at the protection site. Use **Guard**.
 - **Server actions / RPC over HTTP** (Next.js server actions, tRPC): there *is* an HTTP request underneath. Use **request-based**.
 - **Agent tool calls inside a request handler**: if you want to limit per-user-per-route, request-based is fine. If you want per-tool budgets independent of any HTTP boundary, use Guard at the tool call site.
@@ -136,7 +139,7 @@ Follow the patterns in the reference file from Step 3. Key principles:
 - In JavaScript/TypeScript, create one `arcjet()` client and use `withRule()` for route-specific extras so clones share the decision cache. Check `decision.isDenied()`. Sibling `arcjet()` constructors do not share cache. `detectBot` requires exactly one of `allow` or `deny` (neither or both throws).
 - In Python, create one `arcjet()` / `arcjet_sync()` client and use `with_rule()` for route-specific extras so clones share `DecisionCache`. Check `decision.is_denied()`. Sibling constructors do not share cache.
 - In Go, create one `NewClient` at package scope. `WithRule()` derives route-specific clients that share the parent cache, and returns `(*Client, error)`, so handle initialization errors. Check `decision.IsDenied()`. Separate `NewClient` calls do not share cache.
-- Call `protect()` / `Protect()` inside each route handler (not in app-level middleware), once per request.
+- Call `protect()` / `Protect()` in the route handler by default. If the app uses middleware, scope it to protected routes and call Protect only once per request.
 - Map denial reasons to HTTP responses. Only branch on reasons that produce a *different* response – there is no point in a Shield-specific arm that returns the same status as the default 403. Order: reason-specific arms → a catch-all `isDenied()` 403 (remote rules and other denials land here; don't skip it) → errored.
 - Errored decisions fail open by default. On routes that send text to a model or screen PII, deny (503) when the decision errored. Log-and-allow is acceptable for Shield, bots, and rate limits.
 - Put the language's `userId` characteristic selector on the specific rule that needs it, then pass a **trusted, authenticated** user ID at protection time. Never rate limit by a client-controlled header unless a trusted proxy strips and rewrites it.
@@ -148,14 +151,15 @@ Follow the patterns in the reference file from Step 3. Key principles:
 - Client at module scope: `launchArcjet()` (JS), `launch_arcjet()` / `launch_arcjet_sync()` (Python – match async vs sync), `NewGuardClient` (Go).
 - Rules at module scope. A throwing or unusable policy callback runs Guard without that value (a remote DENY still stands), then `onGuardError` / `on_guard_error` decides. In JS, `rules` / `metadata` / `action` / `sessionId` callbacks must be synchronous – a Promise counts as a failure. **One `guard()` per operation with a hardcoded slug label** (`tools.get-weather`). Interpolated labels break grep and Console grouping. Slugs: ASCII letters of either case, digits, `-`, `.`, `_` only; start and end with a letter or digit; max 256 bytes. Matched case-sensitively, so `Order.looked-up` and `order.looked-up` are different labels.
 - `metadata` is nested JSON for audit only. No secrets or PII. `capture()` is visibility, never a decision – flush on shutdown. Python helper `success` is not "the action ran" – see the Python Guard reference.
-- Free `guard()` (JS/Python registration) fail-opens if nothing is registered. Go has no registration API. Prefer an explicit client.
+- Prefer an explicit client. Without one registered, free Guard calls return `DENY` with reason `ERROR` in JS 1.17.0+ and Python 1.7.0+. Go has no registration API.
 - Prefer official wrappers over hand-wrapping. Import the **versioned** JS path and load that adapter file from Step 3. Load the dedicated Python skill from Step 3. Unversioned `@arcjet/guard/<adapter>` aliases do not resolve.
-- **Branch on which rule denied**, not just `DENY`. Guard `decision.reason` is a flat string (`"PROMPT_INJECTION"`) and is `undefined` on ALLOW. A denial by one rule still spends the others' budget in the same `rules` array – split calls if a PII false positive must not drain a rate limit.
+- **Proceed only on `ALLOW`.** The current Go SDK, JS 1.17.0+, and Python 1.7.0+ return `DENY` with reason `ERROR` when a required live check cannot complete. On older versions also block legacy failed-open results. Wrappers can opt into proceeding after eligible availability failures per call site. Service denials and completed live-rule denials still block. HTTP `protect()` applications still handle error decisions separately.
+- **Branch on which rule denied** when choosing a response. Guard `decision.reason` is a flat string (`"PROMPT_INJECTION"`) and is `undefined` on ALLOW. A denial by one rule still spends the others' budget in the same `rules` array – split calls if a PII false positive must not drain a rate limit.
 - Every rate-limit rule needs a `key` and a `bucket`. Use a trusted user/session id when you have one; otherwise a stable identifier you control.
 - Limits per `guard()` call: 50 rules (`AJ1003`), 64 policy inputs, ~100 KB per server string, 256 items per list (over → `AJP1003`, live rules fail closed). Prompt injection and moderation deny text over 128 KiB; moderation evaluates the first 60 KB.
 - Warnings (`AJ1060` undeclared input, `AJ1062` empty text unscreened, `AJ1142`) reach only the SDK, not the Console. Log `decision.warnings`.
 
-**JS adapters:** wrappers fail closed; core `guard()` fails open. Load the Step 3 file (or the Cloudflare Think skill) for the project's framework. `npm install @arcjet/guard` or `pnpm add @arcjet/guard` is enough for every published adapter — plus `actor` / `inputs` / `validateGuardLabel`. Cloudflare Think is the same published `@arcjet/guard` install plus peer `@cloudflare/think`; load [integrate-arcjet-guard-cloudflare-think](../integrate-arcjet-guard-cloudflare-think/SKILL.md). Do not pin a git SHA.
+**JS adapters:** use the wrapper's default to block unavailable checks. Load the Step 3 file (or the Cloudflare Think skill) for the project's framework. Install `@arcjet/guard` and the adapter's framework peer dependencies. For Cloudflare Think, install `@cloudflare/think` and load [integrate-arcjet-guard-cloudflare-think](../integrate-arcjet-guard-cloudflare-think/SKILL.md). Do not pin a git SHA.
 
 **Python:** `guard_action` / `guard_action_sync` is core. Load the dedicated skill for the project's extra (`arcjet[langchain]`, `arcjet[langchain-agents]`, `arcjet[openai-agents]`, `arcjet[claude-agent-sdk]`, `arcjet[claude-managed-agents]`, `arcjet[strands-agents]`, `arcjet[google-adk]`). There is no `arcjet[crewai]` extra. `validate_guard_label` and adapter `actor` / `inputs` are in PyPI `arcjet` **1.2.0+** (uppercase labels 1.4.0+). Google ADK is `pip install "arcjet[google-adk]"` or `uv add "arcjet[google-adk]"` — load [integrate-arcjet-guard-google-adk-py](../integrate-arcjet-guard-google-adk-py/SKILL.md). Do not pin a git SHA.
 
@@ -164,8 +168,8 @@ Follow the patterns in the reference file from Step 3. Key principles:
 - Guard has no `sensitiveInfo` rule – that is HTTP `protect()` only. Use `localDetectSensitiveInfo` / `LocalDetectSensitiveInfo`.
 - Don't rely on `localDetectSensitiveInfo` / `LocalDetectSensitiveInfo` defaults. Pass an explicit `deny` list of the types to block.
 - The sensitive-info rule does **not** inherit the client's backend. Entity types beyond `EMAIL` / `PHONE_NUMBER` / `IP_ADDRESS` / `CREDIT_CARD_NUMBER` need `backend` on the rule. Share one Rampart instance with the client.
-- A label the service will not match reads as `ALLOW` with `hasFailedOpen()` / `has_failed_open()` false, so the guard silently does not run. Adapter factories throw / raise `ArcjetInvalidLabelError` up front, and a capture warns `AJ1023` and still sends. Check a label you build yourself with `validateGuardLabel` (importable from `@arcjet/guard` **1.15.0**; `undefined` at runtime before) / `validate_guard_label`.
-- A remote policy that declares `actor` or typed `inputs` only fires if this call sends them. A missing optional input is silent; a missing required one is `AJP1003` (actor `AJP1002`): wrappers deny, core `guard()` returns ALLOW with `hasFailedOpen()`. Copy **Generate the SDK call** from the Console policy so names match. Import `policyInput` from `@arcjet/guard` (not an adapter path). Python uses `server_input` / `local_input`. Check installed types — do not pass fields a helper does not declare.
+- A valid label without a published policy can return `ALLOW` with policy status `NOT_CONFIGURED`. When the operation depends on a published policy, require both `ALLOW` and policy status `APPLIED`. Adapter factories reject invalid labels up front. Capture warns with `AJ1023` and still sends. Check label syntax with `validateGuardLabel` (importable from `@arcjet/guard` **1.15.0**; `undefined` at runtime before) / `validate_guard_label`.
+- A remote policy that declares `actor` or typed `inputs` only fires if this call sends them. Missing required inputs (`AJP1003`) or a required actor (`AJP1002`) make policy evaluation `INCOMPLETE`. Copy **Generate the SDK call** from the Console policy so names match. Import `policyInput` from `@arcjet/guard` (not an adapter path). Python uses `server_input` / `local_input`. Check installed types — do not pass fields a helper does not declare.
 - A missing decision is not a denial. If the model asks a question or masks values itself, Guard never runs. Verify in Console/CLI.
 - Guarding one tool only helps if it is the only path. Claude Agent SDK needs `settingSources: []` / `setting_sources=[]` **and** `strictMcpConfig: true` / `strict_mcp_config=True`.
 - HITL (`needsApproval`, `human_input`, `can_use_tool`, `event.interrupt()`, `always_ask`) is not a policy gate.
@@ -199,10 +203,9 @@ If you can't run the app in the current environment, tell the user exactly what 
 ### Gotchas
 
 - **Wrong SDK/client**: `@arcjet/guard`, `arcjet.guard`, and Go's `NewGuardClient` are for non-HTTP code. `@arcjet/node` / `@arcjet/next` / Python `arcjet()` / Go `NewClient` are for HTTP routes.
-- **Wrong placement**: `protect()` must not be called in Express middleware or Next.js middleware. Call it inside each route handler.
 - **Wrong layer for `guard()`**: don't put `guard()` in a generic dispatcher. Use the official wrapper from the table above, or put `guard()` inside the specific tool. Load the dedicated Python skill instead of hand-wrapping.
 - **Python adapter denials and HITL:** load the dedicated skill. Capture handlers never block. HITL is not a policy gate. Helper `metadata.outcome` details live in the Python Guard reference.
-- **Hand-edited dependency manifests**: run the project's package manager so the version is real (`@arcjet/*` 1.16.0, Python `arcjet` 1.6.0).
+- **Hand-edited dependency manifests**: run the project's package manager so the manifest and lockfile record a published version.
 - **Double-counting**: calling `protect()` or `guard()` multiple times for the same operation counts against rate limits multiple times.
 - **Client-IP warning bypass**: never "fix" an `unverified-header` warning by copying `X-Forwarded-For` into `ipSrc` / `ip_src` / `WithIPSrc`.
 - **JS denial envelopes:** one `ArcjetDenialResult` payload; delivery is per-framework. Read the adapter file from Step 3 before inventing a status or throwing. `guardTool` and `guardAction` are different handlers.
@@ -220,8 +223,8 @@ For exact API signatures, parameter names, and the full set of rules and helpers
 - **Python Guard integration skills**: [integrate-arcjet-guard-langchain-py](../integrate-arcjet-guard-langchain-py/SKILL.md), [integrate-arcjet-guard-crewai](../integrate-arcjet-guard-crewai/SKILL.md), [integrate-arcjet-guard-openai-agents-py](../integrate-arcjet-guard-openai-agents-py/SKILL.md), [integrate-arcjet-guard-claude-agent-sdk-py](../integrate-arcjet-guard-claude-agent-sdk-py/SKILL.md), [integrate-arcjet-guard-claude-managed-agents-py](../integrate-arcjet-guard-claude-managed-agents-py/SKILL.md), [integrate-arcjet-guard-strands-agents-py](../integrate-arcjet-guard-strands-agents-py/SKILL.md), [integrate-arcjet-guard-google-adk-py](../integrate-arcjet-guard-google-adk-py/SKILL.md).
 - **JS Cloudflare Think skill**: [integrate-arcjet-guard-cloudflare-think](../integrate-arcjet-guard-cloudflare-think/SKILL.md).
 - **JavaScript / TypeScript SDK**: https://github.com/arcjet/arcjet-js – monorepo with framework-specific packages (`@arcjet/next`, `@arcjet/node`, `@arcjet/fastify`, `@arcjet/sveltekit`, `@arcjet/guard`). JS Guard adapter files: [references/guards_js_vercel_ai.md](references/guards_js_vercel_ai.md) and siblings listed in Step 3.
-- **Go SDK**: https://github.com/arcjet/arcjet-go – `github.com/arcjet/arcjet-go` module with request and guard clients. `go get github.com/arcjet/arcjet-go` resolves **v1.4.0** (Go 1.26+). Microsoft Agent Framework helpers live in a separate module: `go get github.com/arcjet/arcjet-go/agentframework` resolves **v0.1.0** and needs Go 1.26+.
-- **Guard policies**: author in the Console policy editor, or via MCP (`get-guard-policy` → `describe-guard-policy` → `validate-guard-policy` → `put-guard-policy`; see [references/mcp.md](references/mcp.md)). Saving is publishing. The CLI has no policy commands.
+- **Go SDK**: https://github.com/arcjet/arcjet-go – `github.com/arcjet/arcjet-go` module with request and guard clients. Install with `go get github.com/arcjet/arcjet-go@latest` (Go 1.26+). Microsoft Agent Framework helpers live in a separate module: `go get github.com/arcjet/arcjet-go/agentframework` resolves **v0.1.0** and needs Go 1.26+.
+- **Guard policies**: author in the Console policy editor, or via MCP (`get-guard-policy` for an existing policy → draft changes using the authoring guide → `validate-guard-policy` → `put-guard-policy`; see [references/mcp.md](references/mcp.md)). Saving is publishing. The CLI has no policy commands.
 - **Agent registration**: https://arcjet.com/auth.md — follow that file; do not reproduce the ceremony here.
 - **Docs**: https://docs.arcjet.com – narrative guides, blueprints, and product reference.
 - **Console**: https://console.arcjet.com – sites, keys, and decision history.

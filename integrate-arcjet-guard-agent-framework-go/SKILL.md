@@ -54,8 +54,7 @@ when policy cannot be evaluated. That is a different outcome from a policy
 
 An inbound denial ends the run with its message. Set
 `OnGuardError: arcjet.OnGuardErrorAllow` only where availability matters more
-than enforcement, such as a read-only lookup; it changes the unavailable path
-alone, and a `DENY` always blocks.
+than enforcement, such as a read-only lookup. The current Go Guard client returns `DENY` with reason `ERROR` for incomplete required live checks. The wrapper can still override eligible availability failures. Service denials and completed live-rule denials still block.
 
 ## Human approval is not policy
 

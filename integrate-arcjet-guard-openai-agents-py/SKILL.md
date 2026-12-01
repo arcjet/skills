@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-openai-agents-py
 description: Integrate Arcjet Guard into Python OpenAI Agents — wrap FunctionTool / function_tool with guard_tool and read a caller-owned session or conversation id via openai_agents_context. Use when asked to add Arcjet to openai-agents, Runner.run, rate limit those tools, screen inbound messages, or block prompt injection / PII. This is Python openai-agents, not the JS @openai/agents adapter.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs official openai-agents>=0.19.0,<1 via arcjet[openai-agents] on PyPI arcjet 1.0.0+. This is text Agent + Runner.run + authored FunctionTool — not Realtime, Sandbox, hosted, MCP, Computer / Shell / ApplyPatch, handoffs, or Agent.as_tool().
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (Python 3.10 resolves to arcjet 1.5.0). Needs official openai-agents>=0.19.0,<1 via arcjet[openai-agents] on PyPI arcjet 1.0.0+. This is text Agent + Runner.run + authored FunctionTool — not Realtime, Sandbox, hosted, MCP, Computer / Shell / ApplyPatch, handoffs, or Agent.as_tool().
 metadata:
   author: arcjet
   type: core
@@ -44,10 +44,7 @@ default `on_guard_error="deny"`). Denial is
 `ToolGuardrailFunctionOutput.reject_content` with JSON of
 `ArcjetDenialResult` (`{ arcjetDenied: true, … }`). Do **not** raise —
 `raise_exception()` is a tripwire halt, and a raise from
-`on_invoke_tool` is swallowed by `default_tool_error_function`. Same
-fail-closed default as [#196](https://github.com/arcjet/arcjet-py/pull/196):
-only `"allow"` fails open; a `DENY` always blocks. Core `guard()` still
-fails open (`has_failed_open()`).
+`on_invoke_tool` is swallowed by `default_tool_error_function`. The default blocks unavailable checks. Set `on_guard_error="allow"` only when this operation can proceed after an eligible availability failure. Service denials and completed live-rule denials still block.
 
 ## `needs_approval` is not a policy gate
 
@@ -61,10 +58,7 @@ is an application opt-in only — this helper does not set it.
 
 There is no inbound helper. SDK `input_guardrails` / `output_guardrails`
 / tool output guardrails are the SDK's own tripwires, not Arcjet. Call
-`aj.guard(...)` in the application and **act on the decision**. Core
-`guard()` fails open: `ALLOW` is not proof the rules ran. Gate on
-`decision.has_failed_open()` if this call site must fail closed;
-`guard_tool` already defaults to that.
+`aj.guard(...)` in the application and **act on the decision**. Proceed only on `ALLOW`. On arcjet 1.7.0+, an incomplete required live check produces `DENY` with reason `ERROR`. With earlier versions, also reject `decision.has_failed_open()`.
 
 ## Questions to ask the human first
 
@@ -168,10 +162,8 @@ decision = await aj.guard(
     rules=[inbound(user_text)],
     correlation_id=derived.correlation_id,
 )
-if decision.conclusion == "DENY":
+if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise Exception("message blocked")
-if decision.has_failed_open():
-    raise Exception("inbound guard unavailable")
 
 await Runner.run(agent, user_text, context=app_context)
 ```

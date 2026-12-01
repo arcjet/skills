@@ -8,7 +8,7 @@ Exports: `guardTool`, `guardAction`, `captureAction`, `aiToolsContext`, `createA
 
 Three gotchas first:
 
-1. **Screen inbound before `generateText`.** Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails open: `ALLOW` is not proof the rules ran. Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardTool` / `guardAction` already default to that.
+1. **Screen inbound before `generateText`.** Call `arcjet.guard()` in the application and **act on the decision**. Proceed only on `ALLOW`. With `@arcjet/guard` before 1.17.0, also reject `decision.hasFailedOpen()`.
 2. **`toolsContext` is required for correlation and the compiler will not catch a miss.** Pass `toolsContext: aiToolsContext(ctx, tools)`. Omitting it leaves correlation empty (first uncorrelated call warns; later ones are silent unless `ARCJET_LOG_LEVEL=warn`). Only tools branded by `guardTool` are included.
 3. **`guardTool` and `guardAction` are different handlers.** Model-invoked tools return `ArcjetDenialResult` as the tool result — do not throw. App-invoked work uses `guardAction`, which throws `ArcjetDeniedError` / `ArcjetGuardUnavailableError`. Sharing one callback leaks a throw into the tool loop or swallows a denial as success. Wrapped tools cannot already declare `contextSchema` (`guardTool` throws). HITL on other SDKs is not a policy gate here.
 
@@ -16,7 +16,7 @@ Three gotchas first:
 - **`createAgentContext`** at the run entry. Pass a caller-owned `correlationId` when you have one (1–256 printable ASCII); omit to auto-generate a ULID. Thread the context by hand — never stash it in module state or ALS.
 - **`aiToolsContext(ctx, tools)`** maps that context onto `generateText` / `streamText`. Always add a system-prompt line that a denied tool must not be retried.
 - **`guardAction`** wraps an app-invoked function. Throws `ArcjetDeniedError` on DENY and `ArcjetGuardUnavailableError` when the policy could not be evaluated. `captureAction` is observe-only.
-- Fail closed by default (`onGuardError: "deny"`). Optional peers `ai` >= 7 and `@ai-sdk/provider-utils`. Node.js `>=22.21.0 <23 || >=24.5.0`. Do not also wrap with Eve / Mastra / LangChain / Claude adapters.
+- Fail closed by default (`onGuardError: "deny"`). Optional peers `ai` `>=7 <8` and `@ai-sdk/provider-utils` `>=5 <6`. Node.js `>=22.21.0 <23 || >=24.5.0`. Do not also wrap with Eve / Mastra / LangChain / Claude adapters.
 
 ```typescript
 import { launchArcjet, detectPromptInjection, policyInput, tokenBucket } from "@arcjet/guard";
@@ -44,7 +44,7 @@ export async function runAgent(prompt: string) {
     actor: userId,
     rules: [inbound(prompt)],
   });
-  if (decision.conclusion === "DENY" || decision.hasFailedOpen()) {
+  if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
     throw new Error("message blocked");
   }
 
