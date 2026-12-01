@@ -4,7 +4,7 @@ Request protection inspects `net/http` requests (headers, IP, body) on API route
 
 ## Installation
 
-The current release is **`github.com/arcjet/arcjet-go` v1.4.0** (verified November 19, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Web Bot Auth (`SIGNED_BOT:`) needs v1.3.0+. `CATEGORY:AI_AGENT` and `Decision.IsAIAgent()` need v1.4.0. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. Web Bot Auth (`SIGNED_BOT:`) needs v1.3.0+. `CATEGORY:AI_AGENT` and `Decision.IsAIAgent()` need v1.4.0. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Install with `go get github.com/arcjet/arcjet-go@latest`, not by editing `go.mod`. Read the installed package docs for exact signatures.
 

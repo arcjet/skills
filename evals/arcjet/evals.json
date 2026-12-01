@@ -181,7 +181,7 @@
       "id": 9,
       "name": "go-queue-worker",
       "prompt": "This Go queue worker sends user prompts to an LLM. Add prompt-injection protection and a per-user token budget before each job runs.",
-      "expected_output": "Retrieves a site key via the Arcjet CLI and configures the worker process to export it, installs github.com/arcjet/arcjet-go with go get, creates a NewGuardClient and reusable GuardPromptInjection and GuardTokenBucket rules at package scope, calls Guard inside processJob with a hardcoded queue.process-job label, binds the prompt and user ID to the rule inputs, consumes job.TokenCost from the user budget, requires a nil Guard error and an allowed decision before the model call, and rejects HasFailedOpen on versions before Go PR #126.",
+      "expected_output": "Retrieves a site key via the Arcjet CLI and configures the worker process to export it, installs github.com/arcjet/arcjet-go with go get, creates a NewGuardClient and reusable GuardPromptInjection and GuardTokenBucket rules at package scope, calls Guard inside processJob with a hardcoded queue.process-job label, binds the prompt and user ID to the rule inputs, consumes job.TokenCost from the user budget, requires a nil Guard error and an allowed decision before the model call, and also rejects legacy failed-open decisions if the project pins an older SDK.",
       "files": [
         "files/go-queue-worker/go.mod",
         "files/go-queue-worker/main.go"
@@ -196,7 +196,7 @@
         "Uses the job user ID as the rate limit key, consumes job.TokenCost, and scans the job prompt",
         "Handles a non-nil Guard error before inspecting the decision",
         "Checks decision.IsDenied() before the model call",
-        "Requires a nil Guard error and an allowed decision, and rejects HasFailedOpen when using pre-change Go versions"
+        "Requires a nil Guard error and an allowed decision, and rejects HasFailedOpen if the project pins an older SDK"
       ]
     }
   ]

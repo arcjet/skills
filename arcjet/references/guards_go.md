@@ -6,7 +6,7 @@ Guard protects code paths that do not have an HTTP request – agent tool calls,
 
 ## Installation
 
-The current release is **`github.com/arcjet/arcjet-go` v1.4.0** and requires Go 1.26+. The fail-closed core behavior described below applies to releases containing [#126](https://github.com/arcjet/arcjet-go/pull/126). Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. The examples assume the SDK includes the [fail-closed Guard change](https://github.com/arcjet/arcjet-go/pull/126). Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`.
 
@@ -71,11 +71,12 @@ if decision.IsDenied() && decision.Reason != arcjet.ReasonError {
 if err != nil {
 	return fmt.Errorf("arcjet guard: %w", err)
 }
-// HasFailedOpen also covers v1.4.0 and older custom clients.
-if !decision.IsAllowed() || decision.HasFailedOpen() {
+if !decision.IsAllowed() {
 	return fmt.Errorf("arcjet guard unavailable: %+v", decision.ErrorResults())
 }
 ```
+
+If the project is pinned to Go SDK v1.4.0 or an earlier release with `HasFailedOpen()`, also reject `decision.HasFailedOpen()` before proceeding.
 
 Labels are validated as slugs: ASCII letters of either case, digits, dash (`-`), dot (`.`), and underscore (`_`), starting and ending with a letter or digit, max 256 bytes. Matched case-sensitively. Uppercase needs v1.2.0. Prefer dash/dot in new labels. Check a label you build yourself with `ValidateGuardLabel`. A valid label with no published policy can return `ALLOW` with policy status `NOT_CONFIGURED`. If the action needs that policy, also require a non-nil `decision.PolicyEvaluation` with status `arcjet.GuardPolicyStatusApplied`. `Capture` warns `AJ1023` and still sends.
 
@@ -112,7 +113,7 @@ An empty `Bucket` defaults to `default-token-bucket`, `default-fixed-window`, or
 ## Content scanning rules
 
 - `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Split long text. Optional `Billing` (`tokens`).
-- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. On published Go **v1.4.0** the field is absent – check installed types (merged on `main` in #123). Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
+- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. The field is available in the current SDK. It was added after v1.4.0. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
 - For both: require `err == nil` and `decision.IsAllowed()`; also reject `decision.HasFailedOpen()` when supporting v1.4.0. Validate that there is text to scan when the action requires it.
 - `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **4,096** code points – raise it for long text. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
 - `GuardCustom` – runs your local function and reports the result. Keep it deterministic and side-effect free.
@@ -156,7 +157,7 @@ Call `Flush(ctx)` on shutdown (one-second deadline if `ctx` has none). `Close` f
 
 ## Errors vs warnings
 
-In releases containing [#126](https://github.com/arcjet/arcjet-go/pull/126), a failed RPC, malformed response, unavailable policy, or incomplete required live rule yields a denial with `arcjet.ReasonError`. Transport failures also return the underlying Go error. A misconfigured request may return a zero decision and a non-nil error. Check both values, as in the example above. Dry-run results are diagnostic.
+A failed RPC, malformed response, unavailable policy, or incomplete required live rule yields a denial with `arcjet.ReasonError`. Transport failures also return the underlying Go error. A misconfigured request may return a zero decision and a non-nil error. Check both values, as in the example above. Dry-run results are diagnostic.
 
 Use `decision.ErrorResults()` to log rule errors. Use `rule.ErrorResult(decision)` to attribute one to a specific rule. The compatibility method `decision.HasFailedOpen()` only detects a legacy allowed decision with failed evaluation, so it is false on a new error denial. Log `decision.Warnings` separately. Those warnings do not change the conclusion and are not shown in the Console.
 
