@@ -8,7 +8,7 @@ Exports: `guardTool`, `guardAction`, `captureAction`, `aiToolsContext`, `createA
 
 Three gotchas first:
 
-1. **Screen inbound before `generateText`.** Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails open: `ALLOW` is not proof the rules ran. Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardTool` / `guardAction` already default to that.
+1. **Screen inbound before `generateText`.** Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed: incomplete required LIVE checks return `DENY` with reason `ERROR`. Gate on `conclusion === "DENY"`; also block `hasFailedOpen()` when accepting older clients. Wrappers already default to fail-closed.
 2. **`toolsContext` is required for correlation and the compiler will not catch a miss.** Pass `toolsContext: aiToolsContext(ctx, tools)`. Omitting it leaves correlation empty (first uncorrelated call warns; later ones are silent unless `ARCJET_LOG_LEVEL=warn`). Only tools branded by `guardTool` are included.
 3. **`guardTool` and `guardAction` are different handlers.** Model-invoked tools return `ArcjetDenialResult` as the tool result — do not throw. App-invoked work uses `guardAction`, which throws `ArcjetDeniedError` / `ArcjetGuardUnavailableError`. Sharing one callback leaks a throw into the tool loop or swallows a denial as success. Wrapped tools cannot already declare `contextSchema` (`guardTool` throws). HITL on other SDKs is not a policy gate here.
 

@@ -4,7 +4,7 @@ Request protection inspects `net/http` requests (headers, IP, body) on API route
 
 ## Installation
 
-The current release is **`github.com/arcjet/arcjet-go` v1.4.0** (verified November 19, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Web Bot Auth (`SIGNED_BOT:`) needs v1.3.0+. `CATEGORY:AI_AGENT` and `Decision.IsAIAgent()` need v1.4.0. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+The current release is **`github.com/arcjet/arcjet-go` v1.5.0** (verified December 11, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Web Bot Auth (`SIGNED_BOT:`) needs v1.3.0+. `CATEGORY:AI_AGENT` and `Decision.IsAIAgent()` need v1.4.0. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Install with `go get github.com/arcjet/arcjet-go@latest`, not by editing `go.mod`. Read the installed package docs for exact signatures.
 
@@ -40,7 +40,7 @@ Call `Protect(ctx, r, ...)` inside each route handler, once per request. Do not 
 ```go
 decision, err := security.Client.Protect(r.Context(), r)
 if err != nil {
-	log.Printf("arcjet: %v", err) // decision is ERROR and IsAllowed() is true
+	log.Printf("arcjet: %v", err) // decision is ERROR; IsAllowed() is false (v1.5.0+)
 }
 if decision.IsDenied() {
 	if decision.Reason.IsRateLimit() {
@@ -60,7 +60,7 @@ if err != nil || decision.IsErrored() {
 
 Order: reason-specific arms → catch-all `IsDenied()` (403) → `err` / `IsErrored()`. Without the catch-all, a remote-rule denial passes. Fail closed (503) on prompt-injection and sensitive-info routes; Shield, bot, and rate-limit routes may log and continue.
 
-On a Decide transport failure, `Protect` returns an `ERROR` decision alongside `err`. `IsAllowed()` and `IsErrored()` are both true – do not treat a missing `err` as the only fail-open signal. Programmer errors (nil client, nil request) still return the zero `Decision{}`.
+On a Decide transport failure, `Protect` returns an `ERROR` decision alongside `err` (not converted to DENY). From **v1.5.0**, `IsAllowed()` is **false** for ERROR; `IsErrored()` is true. Code that serves only when `IsAllowed()` is true now blocks when Arcjet cannot decide. To keep the old serve-on-ERROR behaviour: `IsAllowed() || Conclusion == ConclusionError`. Do not use `IsErrored()` for that (also true for some denials). Programmer errors (nil client, nil request) still return the zero `Decision{}`.
 
 Use `client.WithRule(...)` to derive a route-specific client when a handler needs extra rules beyond the shared base protection. Derived clients share the parent cache. Separate `NewClient` calls do not. `WithRule` returns `(*arcjet.Client, error)`, so construct derived clients during initialization and handle the error rather than ignoring it.
 

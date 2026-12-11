@@ -8,7 +8,7 @@ Exports: `guardTool`, `guardMiddleware`, `genkitContext`. There is no unversione
 
 Three gotchas first:
 
-1. **Screen inbound before `generate()` / `chat.send()`.** There is no `guardInbound`. The middleware `model` hook intercepts the model call, not user text — it is not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails open: `ALLOW` is not proof the rules ran. Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardTool` / `guardMiddleware` already default to that.
+1. **Screen inbound before `generate()` / `chat.send()`.** There is no `guardInbound`. The middleware `model` hook intercepts the model call, not user text — it is not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish). Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardTool` / `guardMiddleware` already default to that.
 2. **`interrupt()` is not a policy gate.** `interrupt()` / `defineInterrupt` / `@genkit-ai/middleware` `toolApproval` / `restartTool` / `finishReason === "interrupted"` is human-in-the-loop (`restartTool` / `respond`). Same trap as Mastra `requireApproval`, Claude `canUseTool`, LangGraph `interrupt()`, and OpenAI Agents `needsApproval`. There is no `guardApproval`.
 3. **Deny inside `defineTool` and `guardMiddleware`'s `tool` hook.** After `defineTool` the object is a `ToolAction`; `generate()` calls it as a function. Filesystem middleware tools, MCP tools, and anything not wrapped with `guardTool` skip that handler. `guardMiddleware` is the generate()-wide gate for those. `returnToolRequests: true` means the app calls the tool itself — `guardTool` still gates that; `guardMiddleware` does not run if they never `generate()` the tool.
 
@@ -66,8 +66,8 @@ const decision = await arcjet.guard({
 if (decision.conclusion === "DENY") {
   throw new Error("message blocked");
 }
-// `guard()` fails open, so an ALLOW is not proof the rules ran. Gate
-// on `hasFailedOpen()` when this inbound site must fail closed. Omitting
+// `guard()` fails closed on incomplete LIVE (`DENY`+`ERROR`). Gate
+// on `DENY` (and `hasFailedOpen()` for older clients). Omitting
 // that gate is legitimate if an outage must not stop the agent.
 if (decision.hasFailedOpen()) {
   throw new Error("inbound guard unavailable");

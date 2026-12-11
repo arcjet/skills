@@ -64,7 +64,7 @@ tool) and do not throw. Default DENY is **substitute** with
 `onDeny: "block"` uses `{ action: "block", reason }` instead and
 drops the structured fields. `onDeny: "block"` applies to **real
 DENY only**; unavailable still fail-closes with **substitute**.
-Core `guard()` still fails open (`hasFailedOpen()`).
+Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish); `hasFailedOpen()` is only true on ALLOW.
 
 Client tools (no server `execute`) never enter this hook. Workspace
 tools that Think auto-merges do, if they have `execute`.
@@ -83,9 +83,8 @@ OpenAI Agents `needsApproval`, Genkit `interrupt()`, and Google ADK
 There is no `guardInbound`. `beforeTurn` / `beforeStep` tune the
 model call; they are not this policy gate. Call `arcjet.guard()` in
 the application (or at the start of `beforeTurn` **and act on the
-decision**) before the turn starts. Core `guard()` fails open:
-`ALLOW` is not proof the rules ran. Gate on
-`decision.hasFailedOpen()` if this call site must fail closed;
+decision**) before the turn starts. Core `guard()` fails closed:
+`ALLOW` is not proof the rules ran. Gate on `conclusion === "DENY"` (and `hasFailedOpen()` for older clients);
 `guardHooks` already defaults to that.
 
 ## `actor` / `inputs` — required by the policy, or it does not apply
@@ -280,8 +279,8 @@ if (decision.hasFailedOpen()) {
 // Then chat() / submitMessages() / the WebSocket turn.
 ```
 
-There is no `guardInbound`. `guard()` fails open — always check
-`hasFailedOpen()`.
+There is no `guardInbound`. Core `guard()` fails closed (`DENY`+`ERROR`
+on incomplete required LIVE); also check `hasFailedOpen()` for older clients.
 
 ## Step 4: Correlation
 
