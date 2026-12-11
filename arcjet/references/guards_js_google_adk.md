@@ -8,7 +8,7 @@ Exports: `guardPlugin`, `googleAdkContext`. There is no `guardTool`. There is no
 
 Three gotchas first:
 
-1. **Screen inbound before `runner.runAsync`.** There is no `guardInbound`. Agent / model callbacks are not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish). Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardPlugin` already defaults to that.
+1. **Screen inbound before `runner.runAsync`.** There is no `guardInbound`. Agent / model callbacks are not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed: incomplete required LIVE checks return `DENY` with reason `ERROR`. Gate on `conclusion === "DENY"`; also block `hasFailedOpen()` when accepting older clients. Wrappers already default to fail-closed.
 2. **HITL is not a policy gate.** `requireConfirmation` / `requestConfirmation` / `adk_request_confirmation` / confirmation resume is human-in-the-loop. Same trap as Mastra `requireApproval`, Claude `canUseTool`, LangGraph `interrupt()`, OpenAI Agents `needsApproval`, Genkit `interrupt()`, and LangChain `humanInTheLoopMiddleware`. There is no `guardApproval`.
 3. **Deny inside `guardPlugin`'s `beforeToolCallback`.** There is no `guardTool`. The Runner plugin is the only gate: a returned deny dict skips `FunctionTool.runAsync`; `undefined` executes. Fail closed = always return a deny dict on error (do not return `undefined` and do not throw). Put the Arcjet plugin **first** on `Runner({ plugins })` so a deny short-circuits before later plugins run. Do not also wrap with `@arcjet/guard/vercel-ai/v7`.
 
@@ -71,9 +71,9 @@ const decision = await arcjet.guard({
 if (decision.conclusion === "DENY") {
   throw new Error("message blocked");
 }
-// `guard()` fails closed on incomplete LIVE (`DENY`+`ERROR`). Gate
-// on `DENY` (and `hasFailedOpen()` for older clients). Omitting
-// that gate is legitimate if an outage must not stop the agent.
+// Older clients / residual ALLOW-with-error only.
+// To keep running during an outage, proceed when decision.reason === "ERROR"
+// (still block other DENYs); hasFailedOpen() alone no longer covers outages.
 if (decision.hasFailedOpen()) {
   throw new Error("inbound guard unavailable");
 }

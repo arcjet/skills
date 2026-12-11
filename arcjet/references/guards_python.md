@@ -166,7 +166,7 @@ Rampart's `max_input_chars` defaults to 100,000 code points. Over the limit, the
 
 ### Content moderation
 
-`ModerateContent()` flags unsafe or policy-violating text for Guard call sites (not available on `protect()`). The result is frozen to `detected`, `detected_categories` (`tuple[str, ...]`, default `()`), and optional `billing` (`text_units`). Categories are `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS` (plus any future string) in fixed catalogue order; scores and thresholds are never returned. Decide on `detected`: the tuple can be empty even when `detected` is true (older server). On published `arcjet` **1.7.0** the field is absent – check installed types (merged on `main` in #303). Graduated in **1.0.0**; `experimental_ModerateContent` remains a deprecated alias. `decision.reason` is `"MODERATE_CONTENT"` on deny.
+`ModerateContent()` flags unsafe or policy-violating text for Guard call sites (not available on `protect()`). The result is frozen to `detected`, `detected_categories` (`tuple[str, ...]`, default `()`), and optional `billing` (`text_units`). Categories are `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS` (plus any future string) in fixed catalogue order; scores and thresholds are never returned. Decide on `detected`: the tuple can be empty even when `detected` is true (older server). Ships in `arcjet` **1.7.0**. Graduated in **1.0.0**; `experimental_ModerateContent` remains a deprecated alias. `decision.reason` is `"MODERATE_CONTENT"` on deny.
 
 ```python
 from arcjet.guard import ModerateContent
@@ -181,7 +181,7 @@ decision = await arcjet.guard(
 
 ### Text limits and content-scan failures
 
-- Gate prompt injection and moderation on `decision.conclusion == "DENY" or decision.has_failed_open()`. Don't gate on `reason == "MODERATE_CONTENT"` alone – a failed scan reads as ALLOW and the unchecked text goes through.
+- Gate prompt injection and moderation on `decision.conclusion == "DENY"` (covers `ERROR` denials); also block `has_failed_open()` when accepting older clients. Don't gate on `reason == "MODERATE_CONTENT"` alone.
 - Prompt injection and moderation accept up to **128 KiB** of text per call; more is a LIVE deny (`AJ1131` / `AJ1141`). Moderation evaluates only the **first 60 KB** and adds warning `AJ1142` – the rest is not moderated. Split long text across calls.
 - Empty or whitespace-only text to a text detector is allowed unscreened (`AJ1062`).
 - A `guard()` call evaluates at most **50 rules**; the rest are `NOT_RUN` (`AJ1003`).

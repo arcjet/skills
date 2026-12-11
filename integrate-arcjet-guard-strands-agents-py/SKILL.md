@@ -63,9 +63,10 @@ There is no inbound helper and no approval helper.
 ## Screen inbound before `Agent(...)` / `__call__` / `stream_async`
 
 There is no inbound helper. Call `aj.guard(...)` in the application and
-**act on the decision**. Core `guard()` fails closed: `ALLOW` is not proof
-the rules ran. Gate on `decision.has_failed_open()` if this call site
-must fail closed; `guard_tool` / `guard_hooks` already default to that.
+**act on the decision**. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check
+cannot finish). Gate on `decision.conclusion == "DENY"`; also block
+`has_failed_open()` when accepting older clients. Wrappers already
+default to fail-closed.
 
 ## Questions to ask the human first
 
@@ -79,11 +80,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    Default: none. Put the conversation / session id you already have on
    `invocation_state` *and* on `guard_hooks(...)`. That id is the
    correlation id, not the user.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening
-   before the agent runs: failing closed there means the agent does not
-   run, so `"allow"` is a routine and legitimate choice at that one
-   call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion == "DENY"`. To keep the agent running during an outage,
+   proceed when `decision.reason == "ERROR"` (still block other denials).
+   Wrapper `on_guard_error="allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 

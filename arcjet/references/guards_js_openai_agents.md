@@ -62,9 +62,9 @@ const decision = await arcjet.guard({
 if (decision.conclusion === "DENY") {
   throw new Error("message blocked");
 }
-// `guard()` fails closed on incomplete LIVE (`DENY`+`ERROR`). Gate
-// on `DENY` (and `hasFailedOpen()` for older clients). Omitting
-// that gate is legitimate if an outage must not stop the agent.
+// Older clients / residual ALLOW-with-error only.
+// To keep running during an outage, proceed when decision.reason === "ERROR"
+// (still block other DENYs); hasFailedOpen() alone no longer covers outages.
 if (decision.hasFailedOpen()) {
   throw new Error("inbound guard unavailable");
 }

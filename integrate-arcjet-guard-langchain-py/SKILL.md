@@ -42,9 +42,10 @@ raises and names that extra.
 
 There is no inbound helper. Put prompt-injection (and other inbound rules)
 in the application with core `aj.guard(...)` before `ainvoke` / `invoke`.
-Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish). Gate on
-`decision.has_failed_open()` when this call site must fail closed.
-`guard_tool` / `ArcjetMiddleware` already default to that.
+Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check
+cannot finish). Gate on `decision.conclusion == "DENY"`; also block
+`has_failed_open()` when accepting older clients. Wrappers already
+default to fail-closed.
 
 ## Capture handlers never block
 
@@ -70,11 +71,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    correlation id, not the user. Put it on
    `config["configurable"]["arcjet_correlation_id"]` or
    `with arcjet_sequence(correlation_id=...)`.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening before
-   `ainvoke`: failing closed there means the agent does not run for the
-   duration of the outage, so `"allow"` is a routine and legitimate
-   choice at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion == "DENY"`. To keep the agent running during an outage,
+   proceed when `decision.reason == "ERROR"` (still block other denials).
+   Wrapper `on_guard_error="allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 

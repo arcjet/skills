@@ -91,9 +91,10 @@ There is no inbound helper. Agent / model callbacks
 (`before_model_callback`, `before_run_callback`,
 `on_user_message_callback`) are not this policy gate. Call
 `aj.guard(...)` in the application and **act on the decision**.
-Core `guard()` fails closed: `ALLOW` is not proof the rules ran.
-Gate on `decision.has_failed_open()` if this call site must fail
-closed; `guard_tool` / `guard_plugin` already default to that.
+Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check
+cannot finish). Gate on `decision.conclusion == "DENY"`; also block
+`has_failed_open()` when accepting older clients. Wrappers already
+default to fail-closed.
 
 ## `actor` / `inputs` — a missing required one denies
 
@@ -136,11 +137,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    `runner.run_async(..., session_id=...)`. That id is the
    correlation id, not the user. Do not use `invocation_id` or a
    session-service auto-id.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening
-   before `runner.run_async`: failing closed there means the run
-   does not start, so `"allow"` is a routine and legitimate choice
-   at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion == "DENY"`. To keep the agent running during an outage,
+   proceed when `decision.reason == "ERROR"` (still block other denials).
+   Wrapper `on_guard_error="allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 

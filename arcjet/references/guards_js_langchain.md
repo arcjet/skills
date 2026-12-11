@@ -8,7 +8,7 @@ Exports: `guardTool`, `guardMiddleware`, `langchainContext`. There is no unversi
 
 Three gotchas first:
 
-1. **Screen inbound before `agent.invoke`.** There is no `guardInbound`. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish). Gate on `decision.hasFailedOpen()` if this call site must fail closed; `guardTool` / `guardMiddleware` already default to that. `wrapModelCall` / `beforeModel` / `afterModel` intercept the model call, not user text — they are not this policy gate.
+1. **Screen inbound before `agent.invoke`.** There is no `guardInbound`. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed: incomplete required LIVE checks return `DENY` with reason `ERROR`. Gate on `conclusion === "DENY"`; also block `hasFailedOpen()` when accepting older clients. Wrappers already default to fail-closed. `wrapModelCall` / `beforeModel` / `afterModel` intercept the model call, not user text — they are not this policy gate.
 2. **`humanInTheLoopMiddleware` is not a policy gate.** `humanInTheLoopMiddleware` / `interruptOn` / `interrupt()` is human-in-the-loop. Same trap as Mastra `requireApproval`, Claude `canUseTool`, LangGraph `interrupt()`, OpenAI Agents `needsApproval`, and Genkit `interrupt()`. There is no `guardApproval`.
 3. **Deny inside `guardTool` and `guardMiddleware`'s `wrapToolCall`.** Policy sits on `wrapToolCall` only — do not deny in `afterModel`. `createAgent` runs authored tools through the tool object and everything else through middleware `createMiddleware({ wrapToolCall })`. MCP / runtime-discovered / unwrapped tools skip `guardTool`. `guardMiddleware` is the agent-wide gate for those. Do not also wrap with `@arcjet/guard/langgraph/v1` (`guardToolNode` is Graph API). Do not build on `createReactAgent`. Server-side provider tools and headless `.implement()` tools are out of scope.
 
@@ -65,9 +65,9 @@ const decision = await arcjet.guard({
 if (decision.conclusion === "DENY") {
   throw new Error("message blocked");
 }
-// `guard()` fails closed on incomplete LIVE (`DENY`+`ERROR`). Gate
-// on `DENY` (and `hasFailedOpen()` for older clients). Omitting
-// that gate is legitimate if an outage must not stop the agent.
+// Older clients / residual ALLOW-with-error only.
+// To keep running during an outage, proceed when decision.reason === "ERROR"
+// (still block other DENYs); hasFailedOpen() alone no longer covers outages.
 if (decision.hasFailedOpen()) {
   throw new Error("inbound guard unavailable");
 }
