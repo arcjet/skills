@@ -6,7 +6,7 @@ Guard protects code paths that do not have an HTTP request – agent tool calls,
 
 ## Installation
 
-The current release is **`github.com/arcjet/arcjet-go` v1.4.0** (verified November 19, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+The current release is **`github.com/arcjet/arcjet-go` v1.5.0** (verified December 11, 2026), which `go get ...@latest` resolves. It requires Go 1.26+. Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`.
 
@@ -67,15 +67,18 @@ if err != nil {
 	// assume IsDenied or HasFailedOpen will catch every non-nil error.
 	return fmt.Errorf("arcjet guard: %w", err)
 }
-if decision.HasFailedOpen() {
-	// This sensitive operation chooses to fail closed.
-	return fmt.Errorf("arcjet guard failed open: %+v", decision.ErrorResults())
-}
 if decision.IsDenied() {
+	if decision.Reason == arcjet.ReasonError {
+		log.Printf("guard check could not run: %+v", decision.ErrorResults())
+	}
 	if rateLimited := userLimit.DeniedResult(decision); rateLimited != nil {
 		return fmt.Errorf("rate limited")
 	}
 	return fmt.Errorf("blocked: %s", decision.Reason)
+}
+// Older clients / residual ALLOW-with-error only:
+if decision.HasFailedOpen() {
+	return fmt.Errorf("arcjet guard unavailable: %+v", decision.ErrorResults())
 }
 ```
 
@@ -98,9 +101,9 @@ decision, err := guard.Guard(ctx, arcjet.GuardRequest{
 
 Constructors: `GuardPolicyServerString`, `GuardPolicyServerBoolean`, `GuardPolicyServerInteger` (`int64`), `GuardPolicyServerNumber` (`float64`), `GuardPolicyServerStringList`, `GuardPolicyLocalString`.
 
-- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`: `Guard` returns `ALLOW` with `HasFailedOpen()` true; `GuardAction` denies. An undeclared input is dropped with warning `AJ1060`.
+- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`: `Guard` returns `DENY` with reason `ERROR`; `GuardAction` denies. An undeclared input is dropped with warning `AJ1060`.
 - Limits: 64 inputs per call, ~100 KB per server string, 256 items and ~100 KB per string list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed with `AJP1003`.
-- Server-side sensitive-info detection on a value over 2 KB can take up to 3 s. The default Guard deadline is 2 s, so give `ctx` a longer deadline or the call fails open first. At most two `SERVER` inputs over 2 KB per call (`AJP1004`). PHI types are server-side only.
+- Server-side sensitive-info detection on a value over 2 KB can take up to 3 s. The default Guard deadline is 2 s, so give `ctx` a longer deadline or a LIVE check can return `DENY` with reason `ERROR`. At most two `SERVER` inputs over 2 KB per call (`AJP1004`). PHI types are server-side only.
 - Threat-intel detector: at most 30 distinct hosts per call (`AJP1009`). A failed lookup scores `none` – pair it with an allow list.
 
 ## Rate limits and keys
@@ -114,9 +117,9 @@ An empty `Bucket` defaults to `default-token-bucket`, `default-fixed-window`, or
 ## Content scanning rules
 
 - `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Split long text. Optional `Billing` (`tokens`).
-- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. On published Go **v1.4.0** the field is absent – check installed types (merged on `main` in #123). Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
+- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
 - For both: gate on `decision.IsDenied() || decision.HasFailedOpen()`, never on a reason match alone. Empty text gives an error result.
-- `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **4,096** code points – raise it for long text. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
+- `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **100,000** code points (v1.5.0+; was 4,096) – raise it for longer text. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
 - `GuardCustom` – runs your local function and reports the result. Keep it deterministic and side-effect free.
 - One `Guard` call evaluates at most 50 rules; the rest are `NOT_RUN` with warning `AJ1003`.
 
@@ -156,16 +159,20 @@ guard.Capture(arcjet.CaptureEvent{
 
 Call `Flush(ctx)` on shutdown (one-second deadline if `ctx` has none). `Close` flushes first, then releases local wasm.
 
-## Errors vs warnings
+## Errors vs warnings (fail closed)
 
-- `decision.HasFailedOpen()` is true when the decision is `ALLOW` only because a rule or the decision itself could not be processed. This is the fail-closed gate for sensitive operations.
+From **v1.5.0**, incomplete required LIVE evaluation returns `DENY` with reason `ERROR`. Gate on `decision.IsDenied()` first. `HasFailedOpen()` is true only when the conclusion is `ALLOW` because a rule/decision could not be processed (older clients / residual).
+
 - `decision.ErrorResults()` returns the errored rule results for logging.
-- Each rule also exposes a per-rule `ErrorResult(decision)` accessor – the mirror of `DeniedResult(decision)` – returning that rule's `*ArcjetError` if it errored, else `nil`. Use it to attribute a fail-open to a specific rule (for example only block when the prompt-injection scan errored) instead of scanning `ErrorResults()`.
-- `decision.Warnings` holds diagnostics (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`, stripped metadata). They never change the conclusion and are **not shown in the Console** – log them, or a misnamed input goes unnoticed.
+- Each rule also exposes `ErrorResult(decision)` – the mirror of `DeniedResult(decision)`.
+- `decision.Warnings` holds diagnostics (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`, stripped metadata). They never change the conclusion and are **not shown in the Console** – log them.
 
 ```go
+if decision.IsDenied() && decision.Reason == arcjet.ReasonError {
+	log.Printf("guard check could not run: %+v", decision.ErrorResults())
+}
 if decision.HasFailedOpen() {
-	log.Printf("guard failed open: %+v", decision.ErrorResults())
+	log.Printf("guard unavailable (older client): %+v", decision.ErrorResults())
 }
 for _, w := range decision.Warnings {
 	log.Printf("guard warning: [%s] %s", w.Code, w.Message)

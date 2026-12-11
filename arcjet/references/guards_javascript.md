@@ -39,7 +39,7 @@ The correct transport is picked automatically via conditional exports (HTTP/2 on
 
 Read the installed package's types and doc comments for the full API surface.
 
-> _Runtime support last verified against the published `@arcjet/guard` **v1.16.0** on **November 19, 2026**. Published adapters include `vercel-ai/v7`, `vercel-eve/v0`, `mastra/v1`, `langgraph/v1`, `langchain/v1`, `claude-agent-sdk/v0`, `claude-managed-agents/v0` and `/v1`, `openai-agents/v0`, `genkit/v1`, `strands-agents/v1`, `google-adk/v2`, `tanstack-ai/v0` and `/v1`, and `cloudflare-think/v0`; every one takes `actor` / `inputs`. Prompt-injection `threshold` / `score` are **removed**. Decide timeout defaults to 2000 ms. `cloudflare-think/v0` installs from published `@arcjet/guard` plus peer `@cloudflare/think` — load [integrate-arcjet-guard-cloudflare-think](../../integrate-arcjet-guard-cloudflare-think/SKILL.md). Do not pin a git SHA. Read the installed package's types. Minimums tend to creep upward – check the [Runtime support section](https://github.com/arcjet/arcjet-js/tree/main/arcjet-guard#runtime-support) of the README._
+> _Runtime support last verified against the published `@arcjet/guard` **v1.17.0** on **December 11, 2026**. Published adapters include `vercel-ai/v7`, `vercel-eve/v0` and `/v1`, `mastra/v1`, `langgraph/v1`, `langchain/v1`, `claude-agent-sdk/v0`, `claude-managed-agents/v0` and `/v1`, `openai-agents/v0`, `genkit/v1`, `strands-agents/v1`, `google-adk/v2`, `tanstack-ai/v0` and `/v1`, and `cloudflare-think/v0`; every one takes `actor` / `inputs`. Eve `/v1` needs **1.17.0**. Prompt-injection `threshold` / `score` are **removed**. Decide timeout defaults to 2000 ms. `cloudflare-think/v0` installs from published `@arcjet/guard` plus peer `@cloudflare/think` — load [integrate-arcjet-guard-cloudflare-think](../../integrate-arcjet-guard-cloudflare-think/SKILL.md). Do not pin a git SHA. Read the installed package's types. Minimums tend to creep upward – check the [Runtime support section](https://github.com/arcjet/arcjet-js/tree/main/arcjet-guard#runtime-support) of the README._
 
 ## Architecture: why things go where they do
 
@@ -162,22 +162,22 @@ Without a backend only `"EMAIL"`, `"PHONE_NUMBER"`, `"IP_ADDRESS"`, `"CREDIT_CAR
 
 The rule does **not** inherit the client's `sensitiveInfoBackend`. Pass `backend` on the rule. The client option only feeds the SDK-local sensitive-info detector in a remote policy – set it (sharing one Rampart instance) when a policy uses that kind. Guard has no `sensitiveInfo` export – that is the HTTP `protect()` rule.
 
-PHI types (medical record number, health plan beneficiary number, VIN, licence plate, device identifier) are detected only by the **server-side** sensitive-info detector in a remote policy, which sends the raw value to Arcjet. A value over 2 KB can take up to 3 s there, so raise `timeoutSeconds` above 3 (default 2) or the call fails open first.
+PHI types (medical record number, health plan beneficiary number, VIN, licence plate, device identifier) are detected only by the **server-side** sensitive-info detector in a remote policy, which sends the raw value to Arcjet. A value over 2 KB can take up to 3 s there, so raise `timeoutSeconds` above 3 (default 2) or a LIVE check can return `DENY` with reason `ERROR`.
 
 JavaScript `localDetectSensitiveInfo()` works with no arguments, but always pass an explicit `allow` or `deny` so the check matches Python and is greppable. There is no `guard({ sensitiveInfo })`.
 
 ### Content moderation
 
-`moderateContent()` flags unsafe or policy-violating text for Guard call sites (not available on `protect()`). The result is `{ detected, detectedCategories, billing? }` – `billing.unit` is `text_units` when present. `detectedCategories` lists which policies fired (`SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, or a future string) in fixed catalogue order; scores and thresholds are never returned. Decide on `detected`: the list is always present but can be empty even when `detected` is true (older server). Exported type: `ModerationCategory`. On published `@arcjet/guard` **1.16.0** the field is absent – check installed types (merged on `main` in #6380). Graduated in **1.11.0**; `experimental_moderateContent` remains a deprecated alias. `decision.reason` is `"MODERATE_CONTENT"` on deny. Only the first **60 KB** is evaluated (warning `AJ1142`); over 128 KiB is a LIVE DENY (`AJ1141`). Use separate labels for input and output (`chat.input` / `chat.output`). Don't copy the checked text into `metadata`.
+`moderateContent()` flags unsafe or policy-violating text for Guard call sites (not available on `protect()`). The result is `{ detected, detectedCategories, billing? }` – `billing.unit` is `text_units` when present. `detectedCategories` lists which policies fired (`SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, or a future string) in fixed catalogue order; scores and thresholds are never returned. Decide on `detected`: the list is always present but can be empty even when `detected` is true (older server). Exported type: `ModerationCategory`. Graduated in **1.11.0**; `experimental_moderateContent` remains a deprecated alias. `decision.reason` is `"MODERATE_CONTENT"` on deny. Only the first **60 KB** is evaluated (warning `AJ1142`); over 128 KiB is a LIVE DENY (`AJ1141`). Use separate labels for input and output (`chat.input` / `chat.output`). Don't copy the checked text into `metadata`.
 
-For moderation and prompt injection, gate on `decision.conclusion === "DENY" || decision.hasFailedOpen()`. Don't gate on `reason === "MODERATE_CONTENT"` alone – a timeout or overload (`AJ1995` / `AJ1996`) then lets unchecked text through.
+For moderation and prompt injection, gate on `decision.conclusion === "DENY"` (covers `ERROR` denials). Also block `decision.hasFailedOpen()` when accepting older clients. Don't gate on `reason === "MODERATE_CONTENT"` alone.
 
 ### Common mistakes
 
 These produce code that runs without error and enforces nothing. Full list: https://docs.arcjet.com/llms.txt.
 
 - Pass `allow` or `deny` and `backend` on every local sensitive-info rule.
-- Remote policy inputs: import `policyInput` from `@arcjet/guard` (not an adapter path) and pass `policyInput.server` / `policyInput.local` on core `guard()` and every wrapper. Generate the call from the policy in the Console so names match. A missing **required** input (`AJP1003`) or actor (`AJP1002`) makes `policyEvaluation.status` `"INCOMPLETE"`: wrappers deny, core `guard()` returns ALLOW with `hasFailedOpen()` true. An input the policy doesn't declare is dropped with warning `AJ1060`. Take `actor` from authenticated server context, never from a model-produced tool argument.
+- Remote policy inputs: import `policyInput` from `@arcjet/guard` (not an adapter path) and pass `policyInput.server` / `policyInput.local` on core `guard()` and every wrapper. Generate the call from the policy in the Console so names match. A missing **required** input (`AJP1003`) or actor (`AJP1002`) makes `policyEvaluation.status` `"INCOMPLETE"`: wrappers deny; core `guard()` returns `DENY` with reason `ERROR` (incomplete required LIVE evaluation). An input the policy doesn't declare is dropped with warning `AJ1060`. Take `actor` from authenticated server context, never from a model-produced tool argument.
 - Limits: 64 inputs per call; about 100 KB per server string; 256 items and about 100 KB per list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed (`AJP1003`). At most 50 rules per `guard()`; the rest are `NOT_RUN` (`AJ1003`). Empty text to a detector is allowed unscreened (`AJ1062`).
 - Wrapper callbacks `rules`, `metadata`, `action`, `sessionId` must be **synchronous**; a Promise counts as a failure. `actor` / `inputs` may be async. A callback that throws or returns an unusable value does not skip Guard: it is called without that value (no local rules, default label such as `tool.invoked`), a remote DENY stands, and otherwise `onGuardError` decides (`"deny"` default blocks).
 - Warnings (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`) reach only the SDK – the Console doesn't show them. Log `decision.warnings`.
@@ -220,26 +220,29 @@ if (decision.conclusion === "DENY") {
 
 `decision.reason` is a flat string when `conclusion === "DENY"` – one of `"RATE_LIMIT"`, `"PROMPT_INJECTION"`, `"SENSITIVE_INFO"`, `"MODERATE_CONTENT"`, `"INPUT_CONSTRAINT"`, `"IP_THREAT"`, `"CUSTOM"`, `"ERROR"`, `"NOT_RUN"`, `"UNKNOWN"`. (On ALLOW it's `undefined`.) Remote policy outcomes are on `decision.policyResults` (per policy rule) and `decision.policyEvaluation.status` (`"NOT_CONFIGURED"` = no published policy for the label, `"APPLIED"`, `"INCOMPLETE"`, `"UNAVAILABLE"`, `"UNKNOWN"`). Prompt-injection and content-moderation results may include optional `billing` (`{ unit, count }` as bigint). Prompt injection uses `tokens`; moderation uses `text_units`. Read the types on the decision object for the full structure.
 
-### Errors vs warnings (failing open)
+### Errors vs warnings (fail closed)
 
-`guard()` never throws for runtime degradation – a transport failure or a rule that couldn't be processed comes back as a fail-open `"ALLOW"` decision, not an exception. Two distinct signals (available from **`@arcjet/guard` 1.6.0**) tell you what happened:
-
-- `decision.hasFailedOpen()` – `true` when the decision is `"ALLOW"` *only* because a rule or the decision itself could not be processed. This is the **fail-closed gate**: if the operation is sensitive enough that a degraded Arcjet signal must block rather than allow, branch on this and deny. `decision.errorResults()` returns the errored results (each with a `code`/`message`) for logging.
-- `decision.warnings` – request-validation diagnostics (for example an invalid metadata key that was stripped). The decision is still valid and trustworthy; warnings never change the conclusion. Log them so the config gets fixed, but don't block on them.
-
-To attribute a failure to a *specific* rule rather than scanning the whole decision, each rule also exposes `.errorResult(decision)` (added in **`@arcjet/guard` 1.6.0**) – the mirror of `.deniedResult(decision)`. It returns that rule's `RuleResultError` (with `code`/`message`) if that rule errored, else `null`. Use it when only one rule failing open is actually unsafe (for example the prompt-injection scan) while others failing open is tolerable.
+`guard()` never throws for runtime degradation. From **`@arcjet/guard` 1.17.0**, a timeout, unavailable response, missing/invalid LIVE verdict, or no registered client returns `DENY` with reason `ERROR`. Inspect `decision.errorResults()` (each with `code`/`message`).
 
 ```typescript
 const decision = await arcjet.guard({ label: "tools.get-weather", rules });
+if (decision.conclusion === "DENY") {
+  if (decision.reason === "ERROR") {
+    console.warn("Guard check could not run", decision.errorResults());
+  }
+  throw new Error("Request denied");
+}
+// Older clients / residual ALLOW-with-error only:
 if (decision.hasFailedOpen()) {
-  // Arcjet couldn't fully evaluate. Deny when a content scan protects the op.
-  console.error("guard failed open", decision.errorResults());
   throw new Error("Service unavailable");
 }
 for (const w of decision.warnings) console.warn(`${w.code}: ${w.message}`);
 ```
 
-On `@arcjet/guard` ≤ 1.5.0 the only signal is `decision.hasError()`, which is **deprecated** from 1.6.0 (it conflated request diagnostics with rule errors). Check the installed package's types – if `hasFailedOpen` exists, prefer it over `hasError()`.
+- `decision.hasFailedOpen()` – `true` only when the conclusion is `"ALLOW"` *because* a rule or the decision could not be processed. Current incomplete LIVE checks are already `DENY`; keep this gate when accepting older pins.
+- `decision.warnings` – request-validation diagnostics. They never change the conclusion. Log them; don't block on them.
+
+Each rule also exposes `.errorResult(decision)` (from **1.6.0**) – the mirror of `.deniedResult(decision)`. Prefer `hasFailedOpen()` / `errorResults()` over deprecated `hasError()`.
 
 ### Correlation IDs
 
@@ -276,19 +279,20 @@ registerArcjet(launchArcjet({ key: process.env.ARCJET_KEY! }));
 capture({ action: "refund.issued", metadata: { invoice: id } });
 ```
 
-Free `guard()` fail-opens if nothing is registered – `hasFailedOpen()` is true; treat that as "policy did not run." Free `capture()` drops silently. A second `registerArcjet` does not displace the first. `unregisterArcjet()` clears whatever is there – libraries must not call it.
+Free `guard()` returns `DENY` with reason `ERROR` if nothing is registered. Free `capture()` drops silently. A second `registerArcjet` does not displace the first. `unregisterArcjet()` clears whatever is there – libraries must not call it.
 
-For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). Its `guard()` always returns fail-open ALLOW, so fail-closed wrappers (`guardTool`, `guardAction`) will deny against it.
+For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). Its `guard()` returns `DENY` with reason `ERROR` (no rules run). Pass `onGuardError: "allow"` on wrappers when the test should proceed past an unavailable check.
 
 ## Framework integrations
 
-Import the **versioned** path. Unversioned aliases (`@arcjet/guard/vercel-ai`, `/mastra`, `/cloudflare-think`, …) do not resolve. Wrappers fail closed by default (`onGuardError: "deny"`). Core `guard()` fails open.
+Import the **versioned** path. Unversioned aliases (`@arcjet/guard/vercel-ai`, `/mastra`, `/cloudflare-think`, …) do not resolve. Wrappers fail closed by default (`onGuardError: "deny"`; set `"allow"` to proceed after an eligible availability failure). Core `guard()` also fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish). HTTP `protect()` is unchanged.
 
 Load **fundamentals here, then exactly one adapter**. Do not open sibling adapters. Adapters in `guards_js_*.md` are one file each; Cloudflare Think is a dedicated skill. This table is the source of truth — `SKILL.md` links here instead of copying it.
 
 | Adapter | Import | Load |
 | --- | --- | --- |
 | Vercel AI SDK v7 | `@arcjet/guard/vercel-ai/v7` | [guards_js_vercel_ai.md](guards_js_vercel_ai.md) |
+| Vercel Eve 1.x | `@arcjet/guard/vercel-eve/v1` (1.17.0+) | [guards_js_vercel_eve.md](guards_js_vercel_eve.md) |
 | Vercel Eve 0.x | `@arcjet/guard/vercel-eve/v0` | [guards_js_vercel_eve.md](guards_js_vercel_eve.md) |
 | Mastra v1 | `@arcjet/guard/mastra/v1` | [guards_js_mastra.md](guards_js_mastra.md) |
 | LangChain `createAgent` v1 | `@arcjet/guard/langchain/v1` | [guards_js_langchain.md](guards_js_langchain.md) |

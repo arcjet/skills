@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-claude-managed-agents-py
 description: Integrate Arcjet Guard into Python Claude Managed Agents — screen user.message with guard_events before sessions.events.send, and gate custom tools on agent.custom_tool_use with guard_custom_tool. Use when asked to add Arcjet to hosted Claude Managed Agents, anthropic beta sessions, rate limit custom tools, or block prompt injection on hosted sessions. Not Claude Agent SDK local query() / PreToolUse.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs official anthropic>=0.92.0,<2 via arcjet[claude-managed-agents] (safe extra, no chromadb). Peer is anthropic, not claude-agent-sdk. Requires PyPI arcjet 1.1.0.
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (pip installs 1.5.0 on 3.10). Needs official anthropic>=0.92.0,<2 via arcjet[claude-managed-agents] (safe extra, no chromadb). Peer is anthropic, not claude-agent-sdk. Requires PyPI arcjet 1.1.0.
 metadata:
   author: arcjet
   type: core
@@ -81,7 +81,7 @@ hosted handler: a throw leaves the session idle. Omitting `is_error`
 looks like success. This is not Claude Agent SDK `structuredContent`.
 Same fail-closed default as
 [#196](https://github.com/arcjet/arcjet-py/pull/196). Core `guard()`
-still fails open.
+fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish).
 
 ## `always_ask` + `user.tool_confirmation` is not HITL-as-policy
 

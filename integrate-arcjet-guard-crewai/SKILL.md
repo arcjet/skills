@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-crewai
 description: Integrate Arcjet Guard into official CrewAI — register process-wide PRE_TOOL_CALL with register_arcjet_hooks, or wrap a standalone BaseTool you call yourself with guard_tool. Use when asked to add Arcjet to CrewAI, LiteAgent, crew-injected tools, rate limit those tools, screen inbound messages before kickoff, or block prompt injection / PII. Official crewai only; not an npm CrewAI port and not LangChain Crew wrappers.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs official crewai>=1.15.3,<2 installed by the user, PyPI arcjet 1.0.0+, and a blocking Guard client (launch_arcjet_sync). There is no arcjet[crewai] extra.
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (pip installs 1.5.0 on 3.10). Needs official crewai>=1.15.3,<2 installed by the user, PyPI arcjet 1.0.0+, and a blocking Guard client (launch_arcjet_sync). There is no arcjet[crewai] extra.
 metadata:
   author: arcjet
   type: core
@@ -81,10 +81,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    Default: none. Crew, task, and agent names are metadata, never minted
    into a correlation id. Use a caller-owned `correlation_id` /
    `arcjet_sequence`.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening before
-   `crew.kickoff`: failing closed there means the crew does not run, so
-   `"allow"` is a routine and legitimate choice at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` / `guard_sync()` returns `DENY`+`ERROR` when a check cannot
+   run — gate on `conclusion == "DENY"`. To keep the crew running during
+   an outage, proceed when `decision.reason == "ERROR"` (still block other
+   denials). Wrapper `on_guard_error="allow"` applies to helpers only, not
+   core inbound `guard()`.
 
 ## The things readers get wrong
 
@@ -96,7 +98,7 @@ Ask only what you cannot infer from the code; suggest defaults.
    swallows anything else and the tool runs.
 5. **`human_input` is HITL, not policy.**
 6. **Screen inbound with core `guard` / `guard_sync` before
-   `crew.kickoff`.** Core `guard()` fails open.
+   `crew.kickoff`.** Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish).
 7. **Key rate limits on the authenticated caller**, not a model-supplied
    order id. `sanitize_tool_name` matches `Send Email` and `send_email`.
 8. **Do not hand-wrap every CrewAI tool with raw `guard()`.**

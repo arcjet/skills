@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-openai-agents-py
 description: Integrate Arcjet Guard into Python OpenAI Agents — wrap FunctionTool / function_tool with guard_tool and read a caller-owned session or conversation id via openai_agents_context. Use when asked to add Arcjet to openai-agents, Runner.run, rate limit those tools, screen inbound messages, or block prompt injection / PII. This is Python openai-agents, not the JS @openai/agents adapter.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.6.0 (pip installs 1.5.0 on 3.10). Needs official openai-agents>=0.19.0,<1 via arcjet[openai-agents] on PyPI arcjet 1.0.0+. This is text Agent + Runner.run + authored FunctionTool — not Realtime, Sandbox, hosted, MCP, Computer / Shell / ApplyPatch, handoffs, or Agent.as_tool().
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (pip installs 1.5.0 on 3.10). Needs official openai-agents>=0.19.0,<1 via arcjet[openai-agents] on PyPI arcjet 1.0.0+. This is text Agent + Runner.run + authored FunctionTool — not Realtime, Sandbox, hosted, MCP, Computer / Shell / ApplyPatch, handoffs, or Agent.as_tool().
 metadata:
   author: arcjet
   type: core
@@ -46,8 +46,7 @@ default `on_guard_error="deny"`). Denial is
 `raise_exception()` is a tripwire halt, and a raise from
 `on_invoke_tool` is swallowed by `default_tool_error_function`. Same
 fail-closed default as [#196](https://github.com/arcjet/arcjet-py/pull/196):
-only `"allow"` fails open; a `DENY` always blocks. Core `guard()` still
-fails open (`has_failed_open()`).
+only `"allow"` fails open; a `DENY` always blocks. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish); `has_failed_open()` is only true on ALLOW.
 
 ## `needs_approval` is not a policy gate
 
@@ -62,9 +61,9 @@ is an application opt-in only — this helper does not set it.
 There is no inbound helper. SDK `input_guardrails` / `output_guardrails`
 / tool output guardrails are the SDK's own tripwires, not Arcjet. Call
 `aj.guard(...)` in the application and **act on the decision**. Core
-`guard()` fails open: `ALLOW` is not proof the rules ran. Gate on
-`decision.has_failed_open()` if this call site must fail closed;
-`guard_tool` already defaults to that.
+`guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot
+finish). Gate on `conclusion == "DENY"`; also block `has_failed_open()`
+when accepting older clients. `guard_tool` already defaults to fail-closed.
 
 ## Questions to ask the human first
 
@@ -78,10 +77,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    Default: none. Put the conversation / session id you already have on
    the app context you pass to `Runner.run`. That id is the correlation
    id, not the user.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening before
-   `Runner.run`: failing closed there means the agent does not run, so
-   `"allow"` is a routine and legitimate choice at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion == "DENY"`. To keep the agent running during an outage,
+   proceed when `decision.reason == "ERROR"` (still block other denials).
+   Wrapper `on_guard_error="allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 
