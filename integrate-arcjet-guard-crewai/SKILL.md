@@ -18,9 +18,10 @@ labels, decisions, capture, registration) live in
 Load that reference for anything that is not CrewAI-specific.
 
 Official `crewai` only — not community forks, not LangChain Crew wrappers,
-not an npm CrewAI port. There is **no** `arcjet[crewai]` extra: CrewAI
-hard-depends on `chromadb`, which carries unpatched RCE CVE-2026-45829,
-so an Arcjet extra must not pull it in. Install CrewAI yourself. Importing
+not an npm CrewAI port. There is **no** `arcjet[crewai]` extra: supported
+CrewAI releases through at least 1.15.40 require `chromadb`
+(CVE-2026-45829); by 1.15.45 it is an optional extra. Install CrewAI
+yourself and prefer a current release. Importing
 `arcjet.guard.crewai` does not load LangChain.
 
 Exports: `register_arcjet_hooks`, `unregister_arcjet_hooks`,
@@ -57,13 +58,11 @@ double-evaluate); call `unregister()` on the handle first.
 Only PRE is installed. The decision is captured in PRE. POST is not a
 policy surface. The agent always sees
 `Tool execution blocked by hook. Tool: {name}`. `HookAborted.reason` is
-telemetry only. A proceed still records `success` — do not read CrewAI
-hook capture as the five-value `metadata.outcome` table used by
-`guard_action` / LangChain helpers.
+telemetry only. Since 1.4.0 a proceed records `success` or `degraded`.
 
 ## `human_input` is not a policy gate
 
-Agent/Task `human_input` and `request_human_input` are human-in-the-loop.
+Task `human_input` and `request_human_input` are human-in-the-loop.
 Same trap as JS `humanInTheLoopMiddleware`, LangGraph `interrupt()`,
 OpenAI Agents `needsApproval`, and Genkit `interrupt()`. There is no
 inbound helper and no approval helper.
@@ -83,10 +82,11 @@ Ask only what you cannot infer from the code; suggest defaults.
    `arcjet_sequence`.
 4. Is an Arcjet outage unacceptable for inbound screening? Core
    `guard()` / `guard_sync()` returns `DENY`+`ERROR` when a check cannot
-   run — gate on `conclusion == "DENY"`. To keep the crew running during
-   an outage, proceed when `decision.reason == "ERROR"` (still block other
-   denials). Wrapper `on_guard_error="allow"` applies to helpers only, not
-   core inbound `guard()`.
+   run — proceed only on `ALLOW`. Never proceed because `reason ==
+   "ERROR"`: a known local denial can carry that reason during an outage.
+   To keep running through an outage, wrap the kickoff in core
+   `guard_action_sync(..., on_guard_error="allow")`, which still blocks
+   known denials.
 
 ## The things readers get wrong
 
@@ -156,6 +156,7 @@ lookup_limit = TokenBucket(
 )
 inbound = DetectPromptInjection()
 user_id = authenticated_user_id
+conversation_id = authenticated_conversation_id
 
 hooks = register_arcjet_hooks(
     guard=aj,
@@ -165,7 +166,8 @@ hooks = register_arcjet_hooks(
             rules=[lookup_limit(key=user_id, requested=1)],
         ),
     },
-    tools=["lookup_order"],
+    tools=["lookup_order"],  # only this tool is gated; omit to gate all
+    correlation_id=conversation_id,
     on_guard_error="deny",
 )
 
@@ -173,24 +175,28 @@ agent = Agent(
     role="Support",
     goal="Look up orders",
     backstory="Help the user with order status.",
-    # human_input=True is HITL — not this policy gate
+    tools=[lookup_order],
 )
 task = Task(
     description="Look up the user's order",
     expected_output="Order status",
     agent=agent,
+    # human_input=True is HITL — not this policy gate
 )
 crew = Crew(agents=[agent], tasks=[task])
 
 decision = aj.guard(
     label="message.received",
     rules=[inbound(user_text)],
+    correlation_id=conversation_id,
 )
 if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise RuntimeError("message blocked")
 
-crew.kickoff()
-unregister_arcjet_hooks(hooks)
+try:
+    crew.kickoff()
+finally:
+    unregister_arcjet_hooks(hooks)
 ```
 
 ## Step 3: Gate a `BaseTool` you call — `guard_tool`
@@ -215,7 +221,8 @@ result = guarded.run(order_id=order_id)
 
 ## Step 4: Correlation
 
-Use a caller-owned `correlation_id` / `arcjet_sequence`. Crew, task, and
+Use a caller-owned `correlation_id` / `arcjet_sequence`. Raw `aj.guard()`
+does not read `arcjet_sequence`: pass `correlation_id=`. Crew, task, and
 agent names are metadata, never minted into an id. If nothing valid
 remains, the call is uncorrelated rather than joined to a generated id.
 

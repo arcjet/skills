@@ -10,16 +10,16 @@ Arcjet bot detection runs inside the application, before the AI call, so denied 
 
 You configure bot rules in application code – not at the CDN layer – so you can apply different strategies per route and make decisions based on full application context (identity, subscription level, session state).
 
-**Rules:** `detectBot` (request-based only). Pass exactly one of `allow` or `deny` – neither or both is an error. `allow` is a safelist (everything else is denied); `deny` blocks listed categories. Empty `allow=[]` blocks every detected bot. Combine with rate limiting for traffic control.
+**Rules:** `detectBot` (request-based only). Pass exactly one of `allow` or `deny`. Both is an error. Neither is an error in JS and Python; in Go it blocks every detected bot. `allow` is a safelist (everything else is denied); `deny` blocks listed categories. Empty `allow=[]` blocks every detected bot. Combine with rate limiting for traffic control. Only the main search crawlers are denied automatically when spoofed: with an `allow` list, also deny when a result is spoofed (JS `isSpoofedBot`, Python `is_spoofed_bot`).
 
-**`CATEGORY:AI_AGENT` (JS 1.16.0, Python 1.6.0, Go v1.4.0):** the part of `CATEGORY:AI` that fetches a page on demand for a person (ChatGPT-User, Claude-User, coding agents, …). Every AI agent is also in `CATEGORY:AI`, so `deny: ["CATEGORY:AI"]` blocks agents too. To block AI crawlers but allow agents, use an `allow` list that includes `CATEGORY:AI_AGENT` instead of denying `CATEGORY:AI`. Check a LIVE result with `isAiAgent` from `@arcjet/inspect` (JS), `is_ai_agent` (Python), or `decision.IsAIAgent()` (Go) — identity is not authorization; read `evidence` when strength matters.
+**`CATEGORY:AI_AGENT` (JS 1.16.0, Python 1.6.0, Go v1.4.0):** the part of `CATEGORY:AI` that fetches a page on demand for a person (ChatGPT-User, Claude-User, coding agents, …). Every AI agent is also in `CATEGORY:AI`, so `deny: ["CATEGORY:AI"]` blocks agents too. To block AI crawlers but allow agents, use an `allow` list that includes `CATEGORY:AI_AGENT` instead of denying `CATEGORY:AI`. Check a LIVE result with `decision.results.some(isAiAgent)` from `@arcjet/inspect` (JS), `is_ai_agent` (Python), or `decision.IsAIAgent()` (Go) — identity is not authorization; read `evidence` when strength matters.
 
 **Signed agents (Web Bot Auth; JS 1.15.0+, Python 1.5.0+, Go v1.3.0+):** list signers in the same `allow` / `deny` by catalog name (`CHATGPT_AGENT`, `BROWSERBASE`, …) or as `SIGNED_BOT:https://<host>/.well-known/http-message-signatures-directory`. Arcjet Cloud verifies the signature.
 
 - An existing allow list such as `CATEGORY:SEARCH_ENGINE` now **denies** verified browser agents that used to pass as browsers. Add the signers you want.
 - Check `isDenied()` before `isVerifiedBot` – a verified signer missing from `allow` is denied.
 - A signature is identity, not authorization. Keep rate limits on, and don't make a signature the only way a request succeeds: the first request from an uncached signer is unverified.
-- Signatures covering `@path` verify only where the adapter forwards the original path (`@arcjet/node`/Express, Fastify, Nest, Next.js Pages API routes). A proxy that strips `Signature*` headers or rewrites `Host` or the path breaks verification.
+- Signatures covering `@path` verify only where the adapter forwards the original path (`@arcjet/node`/Express, Fastify, Nest, Next.js Pages API routes; SvelteKit `adapter-node` and Nuxt Node.js preset from 1.16.0; Python ASGI servers that supply `raw_path`; Go `Protect`). A proxy that strips `Signature*` headers or rewrites `Host` or the path breaks verification.
 
 Bot rules can also be configured as remote rules via the CLI or MCP server – applied site-wide with no code changes or redeployment. Useful for blocking a newly-spotted bot category during an incident.
 
@@ -69,13 +69,13 @@ SQLi, XSS, and other injection attacks targeting web endpoints.
 
 **Rules:** `shield` (request-based only). No extra options beyond `mode`. Include it on the shared client as a base rule unless the codebase has a different convention. JS and Go HTTP omitted `mode` is dry run – pass `LIVE` / `ModeLive` to enforce. Python HTTP `shield()` requires `mode=`. Cost is none.
 
-Shield analyzes after it returns, so the request that makes a client suspicious is allowed; later requests from the same **fingerprint** are blocked for a period. An IP-only fingerprint blocks everyone behind a shared IP – choose `characteristics` that identify one client. To test, send `x-arcjet-suspicious: true`: the first five requests pass, the sixth is denied.
+Shield analyzes after it returns, so the request that makes a client suspicious is allowed; later requests from the same **fingerprint** are blocked for a period. An IP-only fingerprint blocks everyone behind a shared IP – choose `characteristics` that identify one client. In JS, set them on `arcjet({ characteristics })`; `shield()` has no such option. To test, send `x-arcjet-suspicious: true`: the first five requests pass, the sixth is denied.
 
 ## Signup abuse
 
 Credential stuffing, spam registrations, and disposable email abuse on signup/login forms.
 
-**Rules:** `validateEmail` / `validate_email` plus the signup helper (request-based only). Rejects disposable, no-MX, and invalid addresses. JS `protectSignup` is one composite rule (bot detection + email validation + rate limiting). Python `protect_signup()` returns those three factories as a tuple – unpack with `*protect_signup(...)` into `arcjet(..., rules=...)`. Go `ProtectSignup` returns `[]Rule` – assign it to `Config.Rules` or `append` other rules. Same combo, different shape. The Python helper ships in **1.0.0**. Empty bot `allow=[]` denies `CURL` before the email rule can run – temporarily allow `CURL` when testing with curl.
+**Rules:** `validateEmail` / `validate_email` plus the signup helper (request-based only). Rejects disposable, no-MX, and invalid addresses. JS `protectSignup` returns three rules (rate limiting, bot detection, email validation); pass the result directly to `rules` or `withRule()`. Python `protect_signup()` returns those three factories as a tuple – unpack with `*protect_signup(...)` into `arcjet(..., rules=...)`. Go `ProtectSignup` returns `[]Rule` – assign it to `Config.Rules` or `append` other rules. Same combo, different shape. The Python helper ships in **1.0.0**. Empty bot `allow=[]` denies `CURL` before the email rule can run – temporarily allow `CURL` when testing with curl.
 
 ## IP-based filtering
 
@@ -89,4 +89,4 @@ Protecting the developer's own coding agent (Claude Code, Copilot, Codex, Cursor
 
 ## Shadow AI discovery
 
-"Which AI tools do employees use" is Arcjet Discovery: an MDM-deployed endpoint agent with inventory and usage reports in the Console **Discovery** tab and Arcjet MCP. Follow the [deployment guide](https://docs.arcjet.com/shadow-ai/deploy/); contact Arcjet support for Windows deployment.
+"Which AI tools do employees use" is Arcjet Discovery: an MDM-deployed endpoint agent with inventory and usage reports in the Console **Discovery** tab and Arcjet MCP. Follow the [deployment guide](https://docs.arcjet.com/shadow-ai/deploy/) for macOS and Windows; get the signed Windows MSI from Arcjet support.

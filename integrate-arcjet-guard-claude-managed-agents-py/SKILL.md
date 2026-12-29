@@ -64,10 +64,11 @@ the hosted harness reads the prompt. Inbound `rules` receive
 `{"prompt", "content", "type"}` from `message_arguments()` — not the JS
 `{ text, events }`. `guard_custom_tool(run=…)` returns
 `await handler(event, send=…, anthropic_session_id=…)`. The handler
-uses `anthropic_session_id` (Anthropic's `ses_…`) only to post
+uses `anthropic_session_id` (Anthropic's `sesn_…`) only to post
 `user.custom_tool_result`; the wrap-time `session_id=` is the
 caller-owned correlation id. Built-ins never enter that handler.
-Optional `tool=` wraps a self-hosted `@beta_tool` `run` the same way;
+Optional `tool=` wraps a self-hosted `@beta_tool`'s `call`; a DENY raises
+`ToolError`, which the tool runner posts as `is_error`;
 the CLI worker cannot register custom tools.
 
 ## Custom-tool denial is `user.custom_tool_result` with `is_error`
@@ -215,11 +216,20 @@ with client.beta.sessions.events.stream(session_id=session.id) as stream:
     for event in stream:
         if event.type == "agent.custom_tool_use" and event.name == "lookup_order":
             # DENY posts user.custom_tool_result with is_error. Do not raise.
-            await handle_lookup(
+            result = await handle_lookup(
                 event,
                 send=client.beta.sessions.events.send,
                 anthropic_session_id=session.id,
             )
+            if result is not None:  # None: the denial was already sent
+                client.beta.sessions.events.send(
+                    session.id,
+                    events=[{
+                        "type": "user.custom_tool_result",
+                        "custom_tool_use_id": event.id,
+                        "content": result["content"],
+                    }],
+                )
         # agent.tool_use / always_ask + user.tool_confirmation are not this policy gate
 ```
 
@@ -232,7 +242,7 @@ id. On ALLOW the caller still sends the success `user.custom_tool_result`.
 `ClaudeManagedAgentsContext` (a dataclass) — not a context manager and
 not a contextvar setter. It reads a **caller-owned** `correlation_id` /
 `session_id`. It never mints. It never reads Anthropic `id` / `event_id`
-/ `session.id` (`ses_…`) / `sevt_…` / `trace_id`. Passing an Anthropic
+/ `session.id` (`sesn_…`) / `sevt_…` / `trace_id`. Passing an Anthropic
 Session object is safe — those minted ids are ignored. An invalid
 candidate is skipped; if nothing valid remains the call is uncorrelated
 rather than joined to a generated id. Helpers also re-read

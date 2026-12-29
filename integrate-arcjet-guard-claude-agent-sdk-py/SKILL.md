@@ -62,13 +62,17 @@ tool (it resolves to `mcp__support__lookup_order`) and a bare string for
 a built-in such as `"Bash"`. A bare authored name deliberately does not
 match every server's tool of that name.
 
+`PreToolUse` is registered only when you pass `action=`, non-empty
+`rules=`, `exclude=`, or `tools=True`. `inbound=` or `tool_results=`
+alone does **not** gate tools before they run.
+
 ## Screen tool results before the model reads them (1.5.0+)
 
 ```python
 guarded_fetch = guard_tool(guard=aj, tool=fetch_page, action="page.fetched",
                            session_id=session_id,
                            result_rules=lambda r: [DetectPromptInjection()(r["text"])])
-hooks = guard_hooks(guard=aj, session_id=session_id,
+hooks = guard_hooks(guard=aj, session_id=session_id, tools=True,
                     tool_results={"rules": lambda r: [DetectPromptInjection()(r["text"])]})
 ```
 
@@ -147,9 +151,11 @@ Ask only what you cannot infer from the code; suggest defaults.
 9. **Isolation needs both `setting_sources=[]` and
    `strict_mcp_config=True`.** One without the other still exposes an
    unguarded path.
-10. **Two distinct ids.** `ClaudeAgentOptions.session_id` is a unique
-    UUID per run (`resume` later). The Guard `session_id` is a
-    long-lived actor id. A missing decision is not a denial.
+10. **One UUID, both places.** Pass the same caller-owned UUID as
+    `ClaudeAgentOptions.session_id` (first run; `resume` later) and as
+    `session_id=` on `guard_tool` / `guard_hooks`. It is the correlation
+    id. The caller's identity goes in `actor=`. A missing decision is
+    not a denial.
 
 ## Step 1: Install and find the guard client
 
@@ -206,6 +212,7 @@ lookup_order = guard_tool(
     tool=lookup_order,
     action="order.looked-up",
     rules=[lookup_limit(key=user_id, requested=1)],
+    session_id=session_id,  # an authored handler receives no session id
     on_guard_error="deny",
 )
 # can_use_tool=... is HITL — not this policy gate
@@ -218,6 +225,8 @@ async for message in query(
     prompt=user_text,
     options=ClaudeAgentOptions(
         session_id=session_id,  # later turns: resume=session_id instead
+        setting_sources=[],
+        strict_mcp_config=True,
         mcp_servers={
             "support": create_sdk_mcp_server(name="support", tools=[lookup_order]),
         },
@@ -241,7 +250,8 @@ async for message in query(
 ## Step 4: Correlation
 
 `claude_agent_context(session_id=session_id)` reads that same
-caller-owned UUID (hook `session_id` first, then `options.session_id`).
+caller-owned UUID (hook `session_id` first, then the `session_id=` argument, then an
+enclosing `arcjet_sequence`).
 It never mints. Pass the id you already have into `guard_hooks` and
 `ClaudeAgentOptions` — do not derive a new one per turn. The Claude SDK
 also requires `session_id` to be a UUID and allows a given id to be

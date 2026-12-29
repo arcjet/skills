@@ -40,9 +40,8 @@ Three surfaces, one decision rule:
   `trace_id`. It never reads session-service auto-ids.
 
 DENY is a skip dict with `arcjetDenied: true` (`ArcjetDenialResult`,
-camelCase keys). ADK treats any mapping — including `{}` — as skip
-and uses the dict as the tool result, except `{}` is falsy in the
-callback chain and the tool would run. `None` is the only allow.
+camelCase keys). ADK treats a returned mapping as the tool result
+and skips the tool. `None` is the only allow.
 Never return `{}` to allow. Do not raise — a throw is a plugin /
 callback error, not skip.
 
@@ -132,11 +131,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    correlation id, not the user. Do not use `invocation_id` or a
    session-service auto-id.
 4. Is an Arcjet outage unacceptable for inbound screening? Core
-   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
-   `conclusion == "DENY"`. To keep the agent running during an outage,
-   proceed when `decision.reason == "ERROR"` (still block other denials).
-   Wrapper `on_guard_error="allow"` applies to helpers only, not core
-   inbound `guard()`.
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — proceed only
+   on `ALLOW`. Never proceed because `reason == "ERROR"`: a known local
+   denial can carry that reason during an outage. To keep running through
+   an outage, wrap the agent run in core `guard_action(...,
+   on_guard_error="allow")` (`guard_action_sync` in sync code), which
+   still blocks known denials.
 
 ## The things readers get wrong
 
@@ -154,7 +154,8 @@ Ask only what you cannot infer from the code; suggest defaults.
    it to `LlmAgent(before_tool_callback=...)`.
 6. **Do not stack `guard_plugin` and `guard_tool` on the same
    tools.** Plugin ALLOW still reaches the agent callback.
-7. **Put Arcjet first** on `Runner(..., plugins=)`.
+7. **Put Arcjet first** in `App(..., plugins=[...])`.
+   `Runner(plugins=)` is deprecated.
 8. **Correlation is read, never minted.** Never `invocation_id`,
    never `trace_id`, never session auto-ids.
 9. **Key rate limits on the authenticated caller**, not a
@@ -237,38 +238,51 @@ agent = LlmAgent(
 ```
 
 Use `action` + `rules` on `guard_tool`. `action` may be a function
-of the tool-call envelope (`tool_name` plus `input`). Empty `rules`
+of the tool-call envelope (the model arguments plus `tool_name`; read
+`call["order_id"]`, not `call["input"]`). Empty `rules`
 still contacts Guard. Key rate limits on the authenticated caller,
 not a model-supplied order id.
 
 ## Step 3: Gate the Runner — `guard_plugin`
 
 Use this for tools you did not attach `guard_tool` to. Put Arcjet
-**first**. Do not also assign `guard_tool` on those same agents.
+**first**. List tools already gated by `guard_tool` in `exclude`, or each
+call is evaluated and rate limited twice.
 
 ```python
+from google.adk.apps import App
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 
+plugin_limit = TokenBucket(
+    label="tool.invoked",
+    bucket="adk-tools",
+    refill_rate=20,
+    interval_seconds=60,
+    max_tokens=20,
+)
 session_service = InMemorySessionService()
 runner = Runner(
-    app_name="support",
-    agent=agent,
+    app=App(
+        name="support",
+        root_agent=agent,
+        # Arcjet first: a deny dict skips the tool before later plugins run.
+        plugins=[
+            guard_plugin(
+                guard=aj,
+                exclude=["lookup_order"],  # already gated by guard_tool
+                actor=user_id,
+                rules=[plugin_limit(key=user_id, requested=1)],
+                session_id=conversation_id,
+                on_guard_error="deny",
+            ),
+        ],
+    ),
     session_service=session_service,
-    # Arcjet first: a deny dict skips the tool before later plugins run.
-    plugins=[
-        guard_plugin(
-            guard=aj,
-            action=lambda call: f"{call['tool_name']}.invoked",
-            actor=user_id,
-            inputs=lambda call: {
-                "tool": server_input.string(str(call.get("tool_name", ""))),
-            },
-            rules=[lookup_limit(key=user_id, requested=1)],
-            session_id=conversation_id,
-            on_guard_error="deny",
-        ),
-    ],
+)
+# run_async raises SessionNotFoundError without an existing session.
+await session_service.create_session(
+    app_name="support", user_id=user_id, session_id=conversation_id
 )
 ```
 
@@ -329,12 +343,11 @@ uncorrelated rather than joined to a generated id.
 2. Exercise inbound PI (before `run_async`, including an unavailable scan), a `guard_tool` deny-dict skip
    (`arcjetDenied: true`), a `guard_plugin` deny-dict skip, `None`
    execute, first-plugin short-circuit (Arcjet first), no-raise,
-   never-`{}`, never-mint, omitted `actor` / `inputs` (remote
-   rules silent), a resolver throw (fail-closed deny dict), and
+   never-`{}`, never-mint, omitted required `actor` / `inputs`
+   (denied, `AJP1002` / `AJP1003`), a resolver throw (fail-closed deny dict), and
    fail-closed (an unreachable guard → deny dict, never `None`).
    Confirm `require_confirmation` is never treated as the gate
-   and that stacking both helpers does not double-call Guard on
-   ALLOW.
+   and that no tool is gated by both helpers.
 3. Confirm in the Arcjet Console / CLI that decisions share the
    caller-owned session / conversation id — not an `invocation_id`
    or session auto-id — and that `actor` is the authenticated

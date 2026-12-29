@@ -69,11 +69,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    `config["configurable"]["arcjet_correlation_id"]` or
    `with arcjet_sequence(correlation_id=...)`.
 4. Is an Arcjet outage unacceptable for inbound screening? Core
-   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
-   `conclusion == "DENY"`. To keep the agent running during an outage,
-   proceed when `decision.reason == "ERROR"` (still block other denials).
-   Wrapper `on_guard_error="allow"` applies to helpers only, not core
-   inbound `guard()`.
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — proceed only
+   on `ALLOW`. Never proceed because `reason == "ERROR"`: a known local
+   denial can carry that reason during an outage. To keep running through
+   an outage, wrap the agent run in core `guard_action(...,
+   on_guard_error="allow")` (`guard_action_sync` in sync code), which
+   still blocks known denials.
 
 ## The things readers get wrong
 
@@ -177,8 +178,12 @@ await agent.ainvoke(
 ```
 
 Needs `arcjet[langchain-agents]`. `guard=` is optional if you already
-`register_arcjet()`. They compose: a guarded tool inside a guarded agent
-evaluates each policy once and both land on the same Sequence.
+`register_arcjet()`. A `guard_tool`-wrapped tool that also has a
+`ToolPolicy` makes two Guard calls: give each tool one or the other.
+
+A DENY raises `ArcjetDeniedError` out of `ainvoke` and ends the run. Catch
+it at the call site. For a denial the model can read, use `guard_tool`
+with the tool's `handle_tool_error` set.
 
 ## Step 4: Observe a chain — `ArcjetCaptureHandler`
 
@@ -204,6 +209,7 @@ inbound = DetectPromptInjection()
 decision = await aj.guard(
     label="message.received",
     rules=[inbound(user_text)],
+    correlation_id=session.id,  # raw guard() does not read arcjet_sequence
 )
 if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise RuntimeError("message blocked")

@@ -67,11 +67,13 @@ export const aj = arcjet({
 });
 ```
 
+A missing key does not throw: every request is allowed with an error decision. In SvelteKit use `import { env } from "$env/dynamic/private"` and `key: env.ARCJET_KEY!`, because Vite does not load `.env` into `process.env`. With plain Node, start with `node --env-file .env.local`.
+
 JS adapters default the Decide API timeout to 2000 ms (1.11.0) – same as Guard, same in production and development. An explicit `timeout` on `createRemoteClient()` still wins.
 
 ### Use `withRule()` for per-route rules
 
-Use `withRule()` to add route-specific rules without modifying the shared instance. Clones share the parent decision cache. Sibling `arcjet()` constructors do not – prefer `withRule()` for route extras. This keeps the base protection (`shield`) everywhere while layering additional rules per endpoint.
+Use `withRule()` to add route-specific rules without modifying the shared instance. Clones share the parent decision cache. Sibling `arcjet()` constructors do not – prefer `withRule()` for route extras. This keeps the base protection (`shield`) everywhere while layering additional rules per endpoint. A client can hold at most **10 rules**, counting those added by `withRule()` (`protectSignup()` counts as three). Over 10, **no rule runs** and the request is allowed with an error decision.
 
 ```typescript
 import { aj } from "@/lib/arcjet";
@@ -90,7 +92,7 @@ Five frameworks don't fit the "shared client file" pattern. Use the following st
 
 ### Astro
 
-Astro registers Arcjet as a build-time **integration** in `astro.config.mjs`. The configured client is exposed as the virtual module `arcjet:client` – there is no `lib/arcjet.ts` file. Base rules go in the integration; add per-route rules with `aj.withRule(...)` in the route. A rule that takes a runtime object (`sensitiveInfo` with `backend: rampart()`) must go per-route: `astro.config.mjs` cannot hold it. Import that `sensitiveInfo` from the core `arcjet` package (`npm install arcjet @arcjet/sensitive-info-rampart`).
+Astro registers Arcjet as a build-time **integration** in `astro.config.mjs`. The configured client is exposed as the virtual module `arcjet:client` – there is no `lib/arcjet.ts` file. Base rules go in the integration; add per-route rules with `aj.withRule(...)` in the route. A rule that takes a runtime object (`sensitiveInfo` with `backend: rampart()`) must go per-route: `astro.config.mjs` cannot hold it. Import that `sensitiveInfo` from the core `arcjet` package (`npm install arcjet @arcjet/sensitive-info-rampart`). Protected routes must render on demand, which needs an Astro server adapter.
 
 If an existing config still has `detectPromptInjection({ threshold })`, drop `threshold`. `@arcjet/astro` validates with Zod `.strict()`, so leftover `threshold` throws at startup. Core adapters ignore leftover `threshold`; Astro does not.
 
@@ -106,6 +108,8 @@ export default defineConfig({
 // src/pages/api/hello.ts
 import aj from "arcjet:client";
 import type { APIRoute } from "astro";
+
+export const prerender = false; // protect() throws in prerendered routes
 
 export const GET: APIRoute = async ({ request }) => {
   const decision = await aj.protect(request);
@@ -137,7 +141,7 @@ export default defineEventHandler(async (event) => {
 
 ### NestJS
 
-NestJS uses dependency injection. Register `ArcjetModule.forRoot()` in your app module, then inject the client in controllers with `@InjectArcjet()`.
+NestJS uses dependency injection. Register `ArcjetModule.forRoot()` in your app module, then inject the client in controllers with `@Inject(ARCJET)`.
 
 ```typescript
 // app.module.ts
@@ -155,11 +159,12 @@ import { ArcjetModule, shield } from "@arcjet/nest";
 export class AppModule {}
 
 // app.controller.ts
-import { ArcjetNest, InjectArcjet } from "@arcjet/nest";
+import { Inject } from "@nestjs/common";
+import { ARCJET, type ArcjetNest } from "@arcjet/nest";
 
 @Controller()
 export class AppController {
-  constructor(@InjectArcjet() private readonly arcjet: ArcjetNest) {}
+  constructor(@Inject(ARCJET) private readonly arcjet: ArcjetNest) {}
 
   @Get("/")
   async index(@Req() req: Request) {
@@ -220,11 +225,11 @@ Without the `Bindings` type, `c.env.incoming` won't typecheck.
 For rule selection and rate-limiting strategy comparisons, see [Choose protections](choosing_protections.md). Key framework-specific notes:
 
 - **`shield`** – always include, and pass `mode: "LIVE"` to enforce. Omitted `mode` is `DRY_RUN`.
-- **`detectBot`** – pass exactly one of `allow` or `deny`. Neither or both throws. Empty `allow: []` blocks every detected bot, including `CURL`. Temporarily `allow: ["CURL"]` when you need curl to reach later rules (email, rate limit), then drop it. `CATEGORY:AI_AGENT` (1.16.0+) is the on-demand AI-agent slice of `CATEGORY:AI` — denying `CATEGORY:AI` also blocks agents; allow `CATEGORY:AI_AGENT` when crawlers should be blocked but agents should pass. Check a LIVE result with `isAiAgent` from `@arcjet/inspect`. Signed agents (Web Bot Auth) – see [below](#signed-bots-web-bot-auth).
-- **Rate limits** – use `characteristics: ["userId"]` to key by something other than IP.
+- **`detectBot`** – pass exactly one of `allow` or `deny`. Neither or both throws. Empty `allow: []` blocks every detected bot, including `CURL`. Temporarily `allow: ["CURL"]` when you need curl to reach later rules (email, rate limit), then drop it. `CATEGORY:AI_AGENT` (1.16.0+) is the on-demand AI-agent slice of `CATEGORY:AI` — denying `CATEGORY:AI` also blocks agents; allow `CATEGORY:AI_AGENT` when crawlers should be blocked but agents should pass. Check a LIVE result with `decision.results.some(isAiAgent)` from `@arcjet/inspect`. **Spoofing:** only the main search crawlers are denied automatically when faked; any other faked `User-Agent` on an `allow` list passes, so also return 403 when `decision.results.some(isSpoofedBot)` (`@arcjet/inspect`). Signed agents (Web Bot Auth) – see [below](#signed-bots-web-bot-auth).
+- **Rate limits** – use `characteristics: ["userId"]` to key by something other than IP, and pass the value on each call: `protect(req, { userId })`. For signed-out users use a separate `withRule()` client keyed by IP; an undefined `userId` puts them all in one bucket.
 - **`validateEmail`** – for signup/login forms.
-- **`protectSignup`** – combined bot + email + rate limit, purpose-built for registration flows. One composite rule (unlike Python's tuple or Go's `[]Rule`).
-- **`sensitiveInfo`** – blocks PII in the text you pass as `sensitiveInfoValue`. Install `@arcjet/sensitive-info-rampart` and always pass `backend: rampart()` (on-device NER; text never leaves the process). The built-in detector covers `EMAIL`, `PHONE_NUMBER`, `IP_ADDRESS`, and `CREDIT_CARD_NUMBER`. Use Rampart for its wider entity catalog or supply `detect` for custom patterns. `rampartEntities` lists every type Rampart detects. Custom patterns: `rampart({ recognizers: [...defaultRecognizers, myRecognizer] })` – a recognizer returns `{ start, end, type }` spans (UTF-16 offsets); An empty recognizer list disables optional recognizers. Native card detection still runs in 1.17.0+. The old `creditCardRecognizer` is deprecated and has been removed from `defaultRecognizers`. PHI types (medical record number and so on) are detected only server-side, in a remote Guard policy – not by `sensitiveInfo`.
+- **`protectSignup`** – combined bot + email + rate limit, purpose-built for registration flows. Pass its result directly to `rules` or `withRule()`. It counts as three rules, and `rateLimit`, `bots`, and `email` each need their own `mode: "LIVE"`.
+- **`sensitiveInfo`** – blocks PII in the text you pass as `sensitiveInfoValue`. Always pass it: TypeScript doesn't require it, and omitting it falls back to a deprecated body read. Pass exactly one of `allow` or `deny`; neither or both throws. Install `@arcjet/sensitive-info-rampart` and always pass `backend: rampart()` (on-device NER; text never leaves the process). The built-in detector covers `EMAIL`, `PHONE_NUMBER`, `IP_ADDRESS`, and `CREDIT_CARD_NUMBER`. Use Rampart for its wider entity catalog or supply `detect` for custom patterns. `rampartEntities` lists every type Rampart detects. Custom patterns: `rampart({ recognizers: [...defaultRecognizers, myRecognizer] })` – a recognizer returns `{ start, end, type }` spans (UTF-16 offsets); An empty recognizer list disables optional recognizers. Native card detection still runs in 1.17.0+. The old `creditCardRecognizer` is deprecated and has been removed from `defaultRecognizers`. PHI types (medical record number and so on) are detected only server-side, in a remote Guard policy – not by `sensitiveInfo`.
   - Next.js: add `"@arcjet/sensitive-info-rampart"`, `"@huggingface/transformers"`, `"onnxruntime-node"` to `serverExternalPackages` and keep the route on `runtime = "nodejs"`. Not Edge.
   - **Length limit:** Rampart denies input over `rampart({ maxInputChars })` (default 100,000 UTF-16 code units) **without scanning any of it** – it never scans a prefix and lets the rest through. The denial has an ERROR reason: `decision.isDenied()` and `decision.reason.isError()` are true, `isSensitiveInfo()` is false, so an arm that checks only the sensitive-info reason lets it through – keep the catch-all deny. Optionally answer 413. `DRY_RUN` logs a warning and doesn't deny. The limit must be a positive integer; there is no unlimited setting. For longer text or PHI, use the server-side detector (`SERVER` input, ~100 KB per value). Don't add your own length pre-check. A custom backend declares its own limit with a `maxInputChars` property.
 - **`detectPromptInjection`** – for AI endpoints receiving user prompts. The only option is `mode`; do not pass `threshold`. Text over 128 KiB is denied in LIVE (error in DRY_RUN). A missing or empty `detectPromptInjectionMessage` returns an ERROR result, which fails open – so a forgotten message silently allows.
@@ -234,9 +239,9 @@ For rule selection and rate-limiting strategy comparisons, see [Choose protectio
 
 From `@arcjet/*` **1.15.0**. No new options: put signers in the existing `allow` / `deny` lists, either by catalog name (`CHATGPT_AGENT`, `BROWSERBASE`, `MANUS_BOT`, …) or as `"SIGNED_BOT:https://<host>/.well-known/http-message-signatures-directory"` (public HTTPS host, that exact path, no port/IP/query). Arcjet Cloud verifies the signature.
 
-- Check `decision.isDenied()` first, then `isVerifiedBot` (`@arcjet/inspect`). A verified signer missing from an `allow` list is denied.
+- Check `decision.isDenied()` first, then `decision.results.some(isVerifiedBot)` (`@arcjet/inspect`). A verified signer missing from an `allow` list is denied.
 - An existing allow list such as `["CATEGORY:SEARCH_ENGINE"]` now denies verified browser agents that used to pass as browsers. Add the signers you want.
-- Signatures covering `@path` verify only on `@arcjet/node` (and Express), `@arcjet/fastify`, `@arcjet/nest`, and Next.js Pages API routes. On App Router, middleware, Bun, Deno, SvelteKit, Remix, React Router, Astro, and Nuxt they never verify.
+- Signatures covering `@path` verify only on `@arcjet/node` (Express, and `node:http` on Deno), `@arcjet/fastify`, `@arcjet/nest`, Next.js Pages API routes, and since 1.16.0 SvelteKit with `adapter-node` and Nuxt with the Node.js preset. On App Router, middleware, Bun, Remix, React Router, and Astro they never verify.
 - The first request from an uncached signer is unverified. Don't make a signature the only way a request can succeed; test in `DRY_RUN` and check a later request.
 - A signature is identity, not authorization. Keep rate limits on.
 - A proxy that strips `Signature`, `Signature-Input`, or `Signature-Agent`, or rewrites `Host` or the path, breaks verification.
@@ -265,14 +270,14 @@ The request object to pass differs by framework:
 
 ## Decision handling
 
-Order the checks like this:
+Check `decision.isDenied()` first. An allowed decision carries a reason too, so `decision.reason.isRateLimit()` can be true on a request that passed; never test the reason outside the denied branch.
 
-1. **Reason-specific denials** – only where the response differs from 403:
+1. **Reason-specific denials** (inside `if (decision.isDenied())`) – only where the response differs from 403:
    - `decision.reason.isRateLimit()` → 429
    - `decision.reason.isEmail()` → 400
    - `decision.reason.isSensitiveInfo()` → 400 ("remove it and try again"; never echo the matched text)
    - `decision.reason.isPromptInjection()` → 400 or 403 (`injectionDetected` is the verdict; there is no `score`)
-2. **Catch-all `if (decision.isDenied())` → 403.** Required. Remote rules and other denials only land here; code that checks just `reason.isBot()` / `isShield()` lets them through. Don't add a separate `isShield()` arm that also returns 403.
+2. **Default 403 at the end of the denied branch.** Required. Remote rules and other denials only land here; code that checks just `reason.isBot()` / `isShield()` lets them through. Don't add a separate `isShield()` arm that also returns 403.
 3. **`decision.isErrored()`** – a check could not complete. In JavaScript, `isAllowed()` can also be true on an error decision, so check `isErrored()` explicitly. On routes that send text to a model or screen PII (prompt injection, sensitive info), deny with 503 unless the app can accept unchecked text. Elsewhere (Shield, bot, rate limit) log it and allow.
 
 ```typescript
@@ -290,13 +295,13 @@ if (decision.isErrored()) {
 
 Since 1.15.0, `protect()` returns an ERROR decision (fails open) instead of throwing when `key` is missing or empty, or when `characteristics` is not an array of strings. Check `isErrored()` in development so a missing `ARCJET_KEY` is visible.
 
-In 1.17.0, a live sensitive-info scan that cannot complete can turn an otherwise allowed request into an error decision. If text must stay on-device until it passes screening, run the local sensitive-info check separately before submitting that text to a remote scanner. A known live denial still blocks; a partial scan can deny when it finds prohibited data. A dry-run scan error appears in the rule results without changing the overall conclusion.
+Since 1.16.0, a live sensitive-info scan that cannot complete can turn an otherwise allowed request into an error decision. If text must stay on-device until it passes screening, run the local sensitive-info check separately before submitting that text to a remote scanner. A known live denial still blocks; a partial scan can deny when it finds prohibited data (1.17.0+). A dry-run scan error appears in the rule results without changing the overall conclusion.
 
 Starting in 1.17.0, sensitive-info configuration rejects unknown names unless you provide a custom detector or backend. Names that resemble built-in entities are rejected even with custom detection. Use the exact built-in names. The built-in email detector requires a domain with a dot or a bracketed address literal. Match addresses like `user@localhost` with custom detection if the app accepts them.
 
 ### Correlation IDs
 
-Available from **`@arcjet/*` 1.6.0**: pass `correlationId` to `protect()` when the Arcjet decision must be correlated with another request, guard call, workflow run, or agent trace. It is a dedicated field, not `extra` or `metadata`, and it does not affect fingerprinting or the decision cache key.
+Available from **`@arcjet/*` 1.6.0**: pass `correlationId` to `protect()` when the Arcjet decision must be correlated with another request, guard call, workflow run, or agent trace. It is a dedicated field, not `extra` or `metadata`, and it does not affect fingerprinting or the decision cache key. The `@arcjet/astro` and `@arcjet/nuxt` types don't declare it as of 1.17.0, so it fails type checking there.
 
 ```typescript
 const decision = await aj.protect(request, {
@@ -314,8 +319,8 @@ const decision = await aj.protect(request, {
 });
 ```
 
-On current `main`, non-empty malformed `ipSrc` values are rejected; an empty
-`ipSrc` is treated as omitted. Syntax validation does not establish provenance:
+A non-empty malformed `ipSrc` makes `protect()` throw; an empty `ipSrc` is
+treated as omitted. Syntax validation does not establish provenance:
 do not pass `X-Forwarded-For` or another client-controlled header. The value
 must come from an independently trusted framework or infrastructure source.
 

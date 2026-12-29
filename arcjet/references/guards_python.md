@@ -182,9 +182,9 @@ decision = await arcjet.guard(
 ### Text limits and content-scan failures
 
 - For prompt injection and moderation, proceed only on `ALLOW`. A failed scan can return reason `ERROR` instead of the scanner's usual denial reason.
-- Prompt injection and moderation accept up to **128 KiB** of text per call; more is a LIVE deny (`AJ1131` / `AJ1141`). Moderation evaluates only the **first 60 KB** and adds warning `AJ1142` – the rest is not moderated. Split long text across calls.
-- Empty or whitespace-only text to a text detector is allowed unscreened (`AJ1062`).
-- A `guard()` call evaluates at most **50 rules**; the rest are `NOT_RUN` (`AJ1003`).
+- Prompt injection and moderation accept up to **128 KiB** of text per call; more is a LIVE deny (`AJ1131` / `AJ1141`). Both evaluate only about the **first 60 KB** and add a warning (`AJ1132` / `AJ1142`) – the rest is not screened. Split long text across calls.
+- Empty text in a **policy input** is allowed unscreened (`AJ1062`). Empty text to an SDK prompt-injection or moderation rule is an error (`AJ1130` / `AJ1140`), so a live rule returns `DENY` with reason `ERROR`.
+- A `guard()` call evaluates at most **50 rules**. The rest are `NOT_RUN` (`AJ1003`), and in 1.7.0 an unevaluated LIVE rule makes the call `DENY` with reason `ERROR`.
 
 ### Common mistakes
 
@@ -198,7 +198,7 @@ These produce code that runs without error and enforces nothing. Full list: http
 - Warnings (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`) are returned only to the SDK – the Console does not show them. Log `decision.warnings`.
 - A missing decision is not a denial. Verify in Console/CLI.
 - Guarding one tool only helps if it is the only path. Claude Agent SDK needs `setting_sources=[]` **and** `strict_mcp_config=True`.
-- Claude Agent SDK `session_id` on options must be a unique UUID per run (`resume` later); the Guard `session_id` is a long-lived actor id.
+- Claude Agent SDK `session_id` must be a caller-owned UUID, created once (`resume` later). Pass the same value to `guard_tool` / `guard_hooks`; identity goes in `actor=`.
 - Claude Managed Agents: `guard_events` has no `inbound=` – `action` and `rules` sit at the top level, it takes `send=`, and the returned callable replaces `send`. Correlate on a caller-owned id; the helper drops Anthropic `sesn_…` / `sevt_…`.
 
 ## Decision handling
@@ -224,9 +224,9 @@ if decision.conclusion == "DENY":
 
 ### Errors, warnings, and required checks
 
-Starting in Python 1.7.0, a timeout or another failure that leaves a required `LIVE` check incomplete returns `DENY` with reason `ERROR`. Guard can still evaluate independent checks. A completed live-rule denial still blocks, and a dry-run failure by itself does not block the call. Programmer errors, such as an invalid label or a misconfigured rule, still raise `ArcjetError`.
+Starting in Python 1.7.0, a timeout or another failure that leaves a required `LIVE` check incomplete returns `DENY` with reason `ERROR`. Guard can still evaluate independent checks. A completed live-rule denial still blocks, and a dry-run failure by itself does not block the call. A misconfigured rule raises `ArcjetError`. An invalid label on `guard()` does not raise: it returns `DENY` with reason `ERROR` and warning `AJ1023`. `validate_guard_label` and framework helpers raise `ArcjetInvalidLabelError`.
 
-Treat `ALLOW` as the only conclusion that permits the operation. For older SDKs or custom clients that can return a legacy failed-open `ALLOW`, also reject decisions where `has_failed_open()` is true. That method only detects failed-open allows and is false on an error denial.
+Treat `ALLOW` as the only conclusion that permits the operation. Never proceed because `reason == "ERROR"`: during an outage a known local denial looks identical to clean text. Use `guard_action(..., on_guard_error="allow")` to keep running through an outage; it still blocks known denials. For older SDKs or custom clients that can return a legacy failed-open `ALLOW`, also reject decisions where `has_failed_open()` is true. That method only detects failed-open allows and is false on an error denial.
 
 Read `decision.error_results()` for error codes and messages. For a specific rule, use `rule.error_result(decision)`. Log warnings separately. They describe conditions such as discarded metadata or unscreened empty text and do not change the conclusion. When the operation relies on a published remote policy, require a non-`None` `decision.policy_evaluation` with status `"APPLIED"` in addition to `ALLOW`. A valid label with no matching policy can be allowed with `NOT_CONFIGURED`.
 
@@ -234,7 +234,7 @@ For wrappers, choose the availability policy per operation. The default blocks w
 
 ### Correlation IDs
 
-Available from **`arcjet` 0.9.0**: pass `correlation_id` to `.guard()` to correlate a guard decision with a request, workflow run, or agent trace. It is a dedicated field, not metadata, and it does not affect the decision. A Sequence is the **capture events** sharing a correlation ID – decisions alone don't form one. Keep a whole run on one id with `arcjet_sequence`. Framework adapters each have their own caller-owned reader — load the dedicated skill for that adapter. Never mint a new id per turn.
+Available from **`arcjet` 0.9.0**: pass `correlation_id` to `.guard()` to correlate a guard decision with a request, workflow run, or agent trace. It is a dedicated field, not metadata, and it does not affect the decision. A Sequence is the **capture events** sharing a correlation ID – decisions alone don't form one. `arcjet_sequence` sets the id for `guard_action`, adapters, and free `capture()` only; pass `correlation_id=` yourself to `guard()` and `aj.capture()`. Framework adapters each have their own caller-owned reader — load the dedicated skill for that adapter. Never mint a new id per turn.
 
 ### Outbound HTTP proxy
 
@@ -281,7 +281,7 @@ Call `await aj.flush()` (async) or `aj.flush()` (sync) on shutdown. Default dead
 
 A `degraded` event still carries `decision_id` when one exists: `degraded` + id means policy judged the action in part; `degraded` without an id means policy judged none of it.
 
-After an incident, filter `degraded` (ran without a full judgement) and `unavailable` (blocked without a full judgement). Those are the calls a `success` / `denied` tally used to hide.
+After an incident, filter `degraded` (ran without a full judgement) and `unavailable` (blocked without a full judgement). Those are the calls a `success` / `denied` tally used to hide. In 1.7.0, CrewAI hooks and the Claude, Managed Agents, OpenAI, Strands, and ADK adapters record an outage block as `denied`, not `unavailable`, so also check the decision's reason for `ERROR`.
 
 ## Optional registration
 
@@ -291,7 +291,7 @@ After an incident, filter `degraded` (ran without a full judgement) and `unavail
 
 Free `guard()` / `guard_sync()` return `DENY` with reason `ERROR` if nothing is registered. Free `capture()` drops silently. A second `register_arcjet` does not displace the first. `unregister_arcjet()` clears whatever is there – libraries must not call it. Registration is a module-level global, not a `ContextVar`, so it is visible from WSGI worker threads.
 
-For tests, `from arcjet.guard.testing import register_test_client` and use `with register_test_client() as arcjet:`. Its `guard()` returns `DENY` with reason `ERROR` (no rules run). Pass `on_guard_error="allow"` on helpers when the test should proceed past an unavailable check.
+For tests, `from arcjet.guard.testing import register_test_client` and use `with register_test_client() as arcjet:`. Its `guard()` / `guard_sync()` record the call and return a failed-open **`ALLOW`** with reason `ERROR` (`has_failed_open()` is true; no rules run). Helpers still block it by default; pass `on_guard_error="allow"` when the test should proceed. It verifies wiring, not enforcement.
 
 ## Framework helpers
 
@@ -312,12 +312,12 @@ with raw `guard()`.
 | Official Python Google ADK `LlmAgent` / `Runner` | `arcjet.guard.google_adk` | [integrate-arcjet-guard-google-adk-py](../../integrate-arcjet-guard-google-adk-py/SKILL.md) |
 
 Do not mix adapters. Importing one adapter module does not load another.
-Python LangChain (docs https://docs.arcjet.com/guards/langchain/) is not JS `createAgent` — that ships on the same page via `@arcjet/guard/langchain/v1`. It is not LangGraph JS (docs https://docs.arcjet.com/guards/langgraph/). Python OpenAI Agents, Claude Agent SDK, Claude Managed Agents, Strands Agents, and Google ADK are not their JS `@arcjet/guard/...` counterparts. There is no `guard_crew`. There is no `arcjet[crewai]` extra (CrewAI pulls `chromadb`, CVE-2026-45829). Extras, denial envelopes, HITL traps, and `actor` / `inputs` wiring live in the dedicated skill — do not restate them here.
+Python LangChain (docs https://docs.arcjet.com/guards/langchain/) is not JS `createAgent` — that ships on the same page via `@arcjet/guard/langchain/v1`. It is not LangGraph JS (docs https://docs.arcjet.com/guards/langgraph/). Python OpenAI Agents, Claude Agent SDK, Claude Managed Agents, Strands Agents, and Google ADK are not their JS `@arcjet/guard/...` counterparts. There is no `guard_crew`. There is no `arcjet[crewai]` extra (older supported CrewAI releases require `chromadb`, CVE-2026-45829). Extras, denial envelopes, HITL traps, and `actor` / `inputs` wiring live in the dedicated skill — do not restate them here.
 
 ### Shared helper rules
 
 - **Fail closed.** Framework wrappers default to `on_guard_error="deny"`. See [Errors, warnings, and required checks](#errors-warnings-and-required-checks) for the override. `guard_action`, LangChain `guard_tool`, and `ArcjetMiddleware` write `metadata.outcome` — see [Helper capture outcomes](#helper-capture-outcomes). CrewAI `register_arcjet_hooks` follows it from 1.4.0.
-- **One Sequence per conversation.** Use `with arcjet_sequence(correlation_id=session.id):` for core Guard. Framework adapters each have a caller-owned reader in their skill. Do not mint a new id per turn.
+- **One Sequence per conversation.** Use `with arcjet_sequence(correlation_id=session.id):` for helpers and free `capture()`; pass `correlation_id=session.id` to raw `guard()`. Framework adapters each have a caller-owned reader in their skill. Do not mint a new id per turn.
 - **HITL is not a policy gate.** CrewAI `human_input`, Strands `event.interrupt()`, Claude Agent SDK `can_use_tool`, OpenAI Agents `needs_approval`, Claude Managed Agents `always_ask` + `user.tool_confirmation`, and Google ADK `require_confirmation` are human-in-the-loop. Same trap as JS `humanInTheLoopMiddleware` and LangGraph `interrupt()`.
 
 ### Any callable – `guard_action`

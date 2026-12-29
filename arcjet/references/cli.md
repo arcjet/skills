@@ -56,7 +56,7 @@ Exit codes: `0` success, `1` general, `2` auth (sign in again), `3` input valida
 
 1. Run the command **without** `--confirm`.
 2. Show the user `changes`.
-3. Run `confirmCommand` only after the user agrees.
+3. Run `confirmCommand` only after the user agrees. It starts with `arcjet`; if that isn't on `PATH`, replace it with `npx -y @arcjet/cli@latest`.
 
 Do not add `--confirm` on the first run.
 
@@ -86,15 +86,15 @@ arcjet sites get-key --site-id <site_id> --output json --fields key
 
 The confirmed `sites create` output already includes `siteId` and `key`.
 
-**Investigate a request:** `requests list --site-id <id>` (`--conclusion ALLOW|DENY|CHALLENGE|ERROR`, `--filter "PATH:/api"`, `--limit`, `--cursor`) → `requests details --site-id <id> --request-id req_…` → `requests explain --site-id <id> --request-id req_…`
+**Investigate a request:** `requests list --site-id <id>` (`--conclusion ALLOW|DENY|CHALLENGE|ERROR`, `--limit`, `--cursor`; there is no path or IP filter, so page with `--cursor`, or use `analyze ip` for one IP) → `requests details --site-id <id> --request-id req_…` → `requests explain --site-id <id> --request-id req_…`
 
 **Inspect Guard decisions:** `guards list --site-id <id>` (`--conclusion ALLOW|DENY`) → `guards details --site-id <id> --decision-id gdec_…`. Live stream: `guards watch --site-id <id>`. There is no `guards explain` and no `--guard-id`.
 
-**Live traffic:** `watch --site-id <id>` (`--conclusion`, `--filter`, `--interval`).
+**Live traffic:** `watch --site-id <id>` (`--conclusion`, `--interval`).
 
 **Analysis:** `briefing --site-id <id>`, `analyze traffic`, `analyze anomalies`, `analyze ip`, `analyze dry-run-impact` (`--days`).
 
-**Manage remote rules:** `rules list` → `rules create` (DRY_RUN; confirm) → `analyze dry-run-impact` → `rules promote` (LIVE; confirm). `rules update --mode MODE_LIVE|MODE_DRY_RUN`.
+**Manage remote rules:** `rules list` → `rules create` (DRY_RUN; confirm) → `analyze dry-run-impact` → `rules promote` (LIVE; confirm; keeps the config). **`rules update` replaces the whole rule:** repeat every setting (`--allow`/`--deny`, or `--max`, `--window`, `--algorithm`, `--match`) as well as `--mode`. `--mode` alone on a bot rule clears its lists, which blocks every detected bot. If a rate limit has `characteristics`, use MCP `update-rule`; the CLI can't set them.
 
 **Guard policies:** the CLI has no policy commands. Use the Console or MCP ([mcp.md](mcp.md)).
 
@@ -105,4 +105,4 @@ The confirmed `sites create` output already includes `siteId` and `key`.
 ## Invariants
 
 - IDs are TypeIDs: `team_`, `prj_`, `site_`, `req_`, `gdec_`, `remote_rule_`.
-- Commands and parameters are a stable API contract; they change only additively.
+- Check `--help` before you use a flag; the API can retire one.

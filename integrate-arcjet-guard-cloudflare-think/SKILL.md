@@ -42,7 +42,8 @@ Two surfaces, one decision rule:
   output: ArcjetDenialResult }`) so the model sees the payload, or
   **block** (`{ action: "block", reason }`) so the model sees a
   reason string. `void` / `{ action: "allow" }` executes. Do not
-  throw — a throw is a raw exception / `onChatError`, not a denial.
+  throw — recent Think versions turn it into a block that shows the raw
+  error text to the model.
 - **Correlation** → `cloudflareThinkContext` reads a caller-owned
   id. It never mints. It never reads Durable Object ids, `toolCallId`,
   `requestId`, or `traceId`.
@@ -134,11 +135,15 @@ Ask only what you cannot infer from the code; suggest defaults.
    `guardHooks({ sessionId })`. That id is the correlation id, not
    the user. Do not use the Durable Object id or `toolCallId`.
 4. Is an Arcjet outage unacceptable for inbound screening? Core
-   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
-   `conclusion === "DENY"`. To keep the agent answering during an outage,
-   proceed when `decision.reason === "ERROR"` (still block other denials).
-   Wrapper `onGuardError: "allow"` applies to helpers only, not core
-   inbound `guard()`.
+   `guard()` returns `DENY`+`ERROR` when a check cannot run. Never proceed
+   because `reason === "ERROR"`: it also covers a bad key, exhausted
+   quota, an `INCOMPLETE` policy, and a local denial made while Arcjet
+   was unreachable. To keep answering during an outage, start the turn
+   inside `guardAction(arcjet, { correlationId }, { action:
+   "message.received", rules, actor, inputs, onGuardError: "allow" },
+   startTurn)` from `@arcjet/guard/cloudflare-think/v0` and catch
+   `ArcjetDeniedError`. It proceeds only on eligible availability
+   failures.
 
 ## The things readers get wrong
 
