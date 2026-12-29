@@ -195,7 +195,7 @@ These produce code that runs without error and enforces nothing. Full list: http
 - A `rules` / `metadata` / `action` / `actor` / `inputs` callable that raises or returns an unusable value does not skip Guard (1.4.0+): Guard is still called without it (no local rules, default `{tool_name}.invoked` label), a remote DENY stands, and `on_guard_error` decides the rest (`"deny"` → blocked, `unavailable`).
 - A remote policy whose **required** input is missing or the wrong kind/size reports `AJP1003` (missing required actor: `AJP1002`); evaluation is `INCOMPLETE`, so Guard returns `DENY` with reason `ERROR` when required live evaluation cannot complete. An undeclared input is dropped with warning `AJ1060`. Limits: 64 inputs per call, ~100 KB per server string, 256 items / ~100 KB per list. Generate input names from the policy (Console "Generate the SDK call"), don't guess them.
 - Server-side sensitive-info detector values over 2 KB can take up to 3 s; the client default is 2 s, so set `launch_arcjet(timeout_ms=...)` above 3000 or the client can time out before the detector finishes.
-- Warnings (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`) are returned only to the SDK – the Console does not show them. Log `decision.warnings`.
+- Warnings (`AJ1060`, `AJ1062`, `AJ1132`, `AJ1142`, `AJ1003`) are returned only to the SDK – the Console does not show them. Log `decision.warnings`.
 - A missing decision is not a denial. Verify in Console/CLI.
 - Guarding one tool only helps if it is the only path. Claude Agent SDK needs `setting_sources=[]` **and** `strict_mcp_config=True`.
 - Claude Agent SDK `session_id` must be a caller-owned UUID, created once (`resume` later). Pass the same value to `guard_tool` / `guard_hooks`; identity goes in `actor=`.
