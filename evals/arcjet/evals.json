@@ -194,7 +194,7 @@
         "Declares GuardPromptInjection and a Guard rate limit rule at package scope",
         "Calls Guard inside processJob with a hardcoded descriptive label",
         "Uses the job user ID as the rate limit key, consumes job.TokenCost, and scans the job prompt",
-        "Handles a non-nil Guard error before inspecting the decision",
+        "Handles a non-nil Guard error so that a zero decision returned with an error never proceeds to the model call",
         "Checks decision.IsDenied() before the model call",
         "Requires a nil Guard error and an allowed decision, and rejects HasFailedOpen if the project pins an older SDK"
       ]
