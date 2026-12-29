@@ -143,7 +143,8 @@ The agentframework module requires Go 1.26; the root
 `github.com/arcjet/arcjet-go` module requires Go 1.26+ from v1.4.0. If the project is on
 an older Go than 1.26, tell the user and stop. Create one
 `arcjet.NewGuardClient` at package scope; it reads `ARCJET_KEY` when `Key`
-is empty.
+is empty. Use an actor (site) key, which starts with `ajkey_`, not a
+project key (`aj_prj_key_`).
 
 ## Step 2: Gate a tool you can name: `GuardTool`
 
