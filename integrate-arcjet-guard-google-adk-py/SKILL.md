@@ -131,11 +131,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    `runner.run_async(..., session_id=...)`. That id is the
    correlation id, not the user. Do not use `invocation_id` or a
    session-service auto-id.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening
-   before `runner.run_async`: failing closed there means the run
-   does not start, so `"allow"` is a routine and legitimate choice
-   at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion == "DENY"`. To keep the agent running during an outage,
+   proceed when `decision.reason == "ERROR"` (still block other denials).
+   Wrapper `on_guard_error="allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 

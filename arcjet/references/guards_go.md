@@ -6,7 +6,7 @@ Guard protects code paths that do not have an HTTP request – agent tool calls,
 
 ## Installation
 
-Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. The examples assume the SDK includes the [fail-closed Guard change](https://github.com/arcjet/arcjet-go/pull/126). Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
+Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. The examples assume **v1.5.0** or later, the first release with fail-closed Guard. Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
 Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`.
 
@@ -97,7 +97,7 @@ decision, err := guard.Guard(ctx, arcjet.GuardRequest{
 
 Constructors: `GuardPolicyServerString`, `GuardPolicyServerBoolean`, `GuardPolicyServerInteger` (`int64`), `GuardPolicyServerNumber` (`float64`), `GuardPolicyServerStringList`, `GuardPolicyLocalString`.
 
-- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`. A required live check that cannot run blocks under the current contract. With v1.4.0, a direct call can return `ALLOW` with `HasFailedOpen()` true. An undeclared input is dropped with warning `AJ1060`.
+- Missing **required** input → `AJP1003`; missing required actor → `AJP1002`. Policy evaluation is `INCOMPLETE`. A required live check that cannot run blocks in v1.5.0+. Before v1.5.0, a direct call can return `ALLOW` with `HasFailedOpen()` true. An undeclared input is dropped with warning `AJ1060`.
 - Limits: 64 inputs per call, ~100 KB per server string, 256 items and ~100 KB per string list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed with `AJP1003`.
 - Server-side sensitive-info detection on a value over 2 KB can take up to 3 s. The default Guard deadline is 2 s, so give `ctx` a longer deadline or the client can time out before the detector finishes. At most two `SERVER` inputs over 2 KB per call (`AJP1004`). PHI types are server-side only.
 - Threat-intel detector: at most 30 distinct hosts per call (`AJP1009`). A failed lookup scores `none` – pair it with an allow list.
@@ -113,9 +113,9 @@ An empty `Bucket` defaults to `default-token-bucket`, `default-fixed-window`, or
 ## Content scanning rules
 
 - `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Split long text. Optional `Billing` (`tokens`).
-- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. The field is available in the current SDK. It was added after v1.4.0. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
-- For both: require `err == nil` and `decision.IsAllowed()`; also reject `decision.HasFailedOpen()` when supporting v1.4.0. Validate that there is text to scan when the action requires it.
-- `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **4,096** code points – raise it for long text. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
+- `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. The field ships in **v1.5.0**. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
+- For both: require `err == nil` and `decision.IsAllowed()`; also reject `decision.HasFailedOpen()` when supporting versions before v1.5.0. Validate that there is text to scan when the action requires it.
+- `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **100,000** code points (v1.5.0+; was 4,096). Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
 - `GuardCustom` – runs your local function and reports the result. Keep it deterministic and side-effect free.
 - One `Guard` call evaluates at most 50 rules; the rest are `NOT_RUN` with warning `AJ1003`.
 
@@ -155,9 +155,9 @@ guard.Capture(arcjet.CaptureEvent{
 
 Call `Flush(ctx)` on shutdown (one-second deadline if `ctx` has none). `Close` flushes first, then releases local wasm.
 
-## Errors vs warnings
+## Errors vs warnings (fail closed)
 
-A failed RPC, malformed response, unavailable policy, or incomplete required live rule yields a denial with `arcjet.ReasonError`. Transport failures also return the underlying Go error. A misconfigured request may return a zero decision and a non-nil error. Check both values, as in the example above. Dry-run results are diagnostic.
+Proceed only when `err == nil` and `decision.IsAllowed()`. From **v1.5.0**, a failed RPC, malformed response, unavailable policy, or incomplete required live rule yields a denial with `arcjet.ReasonError`. Transport failures also return the underlying Go error. A misconfigured request may return a zero decision and a non-nil error. Check both values, as in the example above. Dry-run results are diagnostic.
 
 Use `decision.ErrorResults()` to log rule errors. Use `rule.ErrorResult(decision)` to attribute one to a specific rule. The compatibility method `decision.HasFailedOpen()` only detects a legacy allowed decision with failed evaluation, so it is false on a new error denial. Log `decision.Warnings` separately. Those warnings do not change the conclusion and are not shown in the Console.
 

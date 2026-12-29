@@ -224,7 +224,7 @@ if decision.conclusion == "DENY":
 
 ### Errors, warnings, and required checks
 
-Starting in Python 1.7.0, a timeout or another failure that leaves a required `LIVE` check incomplete returns `DENY` with reason `ERROR`. Guard can still evaluate independent checks. A completed live-rule denial still blocks, and a dry-run failure by itself does not block the call.
+Starting in Python 1.7.0, a timeout or another failure that leaves a required `LIVE` check incomplete returns `DENY` with reason `ERROR`. Guard can still evaluate independent checks. A completed live-rule denial still blocks, and a dry-run failure by itself does not block the call. Programmer errors, such as an invalid label or a misconfigured rule, still raise `ArcjetError`.
 
 Treat `ALLOW` as the only conclusion that permits the operation. For older SDKs or custom clients that can return a legacy failed-open `ALLOW`, also reject decisions where `has_failed_open()` is true. That method only detects failed-open allows and is false on an error denial.
 
@@ -291,7 +291,7 @@ After an incident, filter `degraded` (ran without a full judgement) and `unavail
 
 Free `guard()` / `guard_sync()` return `DENY` with reason `ERROR` if nothing is registered. Free `capture()` drops silently. A second `register_arcjet` does not displace the first. `unregister_arcjet()` clears whatever is there – libraries must not call it. Registration is a module-level global, not a `ContextVar`, so it is visible from WSGI worker threads.
 
-For tests, `from arcjet.guard.testing import register_test_client` and use `with register_test_client() as arcjet:`. Its `guard()` always returns fail-open ALLOW. Wrappers deny the recorder’s unevaluated result by default. Test real allow and deny behavior with a client that supplies evaluated decisions. For a test of capture alone, use `on_guard_error="allow"` in the test setup.
+For tests, `from arcjet.guard.testing import register_test_client` and use `with register_test_client() as arcjet:`. Its `guard()` returns `DENY` with reason `ERROR` (no rules run). Pass `on_guard_error="allow"` on helpers when the test should proceed past an unavailable check.
 
 ## Framework helpers
 

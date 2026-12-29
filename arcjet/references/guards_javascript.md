@@ -271,7 +271,7 @@ capture({ action: "refund.issued", metadata: { invoice: id } });
 
 Free `guard()` returns `DENY` with reason `ERROR` if nothing is registered. Free `capture()` drops silently. A second `registerArcjet` does not displace the first. `unregisterArcjet()` clears whatever is there – libraries must not call it.
 
-For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). In 1.17.0+ its `guard()` returns `DENY` with reason `ERROR`, because it records invocations without evaluating rules.
+For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). In 1.17.0+ its `guard()` returns `DENY` with reason `ERROR`, because it records invocations without evaluating rules. Pass `onGuardError: "allow"` on wrappers when the test should proceed past an unavailable check.
 
 ## Framework integrations
 
@@ -282,7 +282,7 @@ Load **fundamentals here, then exactly one adapter**. Do not open sibling adapte
 | Adapter | Import | Load |
 | --- | --- | --- |
 | Vercel AI SDK v7 | `@arcjet/guard/vercel-ai/v7` | [guards_js_vercel_ai.md](guards_js_vercel_ai.md) |
-| Vercel Eve 1.x | `@arcjet/guard/vercel-eve/v1` | [guards_js_vercel_eve.md](guards_js_vercel_eve.md) |
+| Vercel Eve 1.x | `@arcjet/guard/vercel-eve/v1` (1.17.0+) | [guards_js_vercel_eve.md](guards_js_vercel_eve.md) |
 | Vercel Eve 0.x | `@arcjet/guard/vercel-eve/v0` | [guards_js_vercel_eve.md](guards_js_vercel_eve.md) |
 | Mastra v1 | `@arcjet/guard/mastra/v1` | [guards_js_mastra.md](guards_js_mastra.md) |
 | LangChain `createAgent` v1 | `@arcjet/guard/langchain/v1` | [guards_js_langchain.md](guards_js_langchain.md) |

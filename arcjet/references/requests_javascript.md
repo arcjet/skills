@@ -9,7 +9,7 @@
 - [Choose rules](#choose-rules)
 - [Framework-specific `protect()` calls](#framework-specific-protect-calls)
 - [Decision handling](#decision-handling)
-- [Deprecations](#deprecations)
+- [Deprecations](#deprecations-and-removals)
 - [Key patterns](#key-patterns)
 
 ## What request protection is
@@ -36,7 +36,7 @@ Pick the adapter for the project's framework, then install it with whichever pac
 | Astro             | `@arcjet/astro`                                           | Astro ^5.9.3 \|\| ^6 \|\| ^7                         |
 | Nuxt              | `@arcjet/nuxt`                                            | `@nuxt/kit` ≥ 4, `@nuxt/schema` ≥ 4                  |
 | Bun               | `@arcjet/bun`                                             | Bun ≥ 1.3.0                                          |
-| Deno              | `@arcjet/node` (install with `deno add npm:@arcjet/node`; run a `node:http` server – Deno's Node compat layer). `@arcjet/deno` is **deprecated** (no further updates). | Deno `stable` / `lts`                                |
+| Deno              | `@arcjet/node` (install with `deno add npm:@arcjet/node`; run a `node:http` server – Deno's Node compat layer). `@arcjet/deno` was **removed** after 1.17.0. | Deno `stable` / `lts`                                |
 | Hono              | `@arcjet/node` (on Node) or `@arcjet/bun` (on Bun)        | runtime-dependent (see Node/Bun rows)                |
 
 If the project is below a listed minimum, warn the user and stop – installing anyway produces confusing errors.
@@ -45,7 +45,7 @@ If the project is below a listed minimum, warn the user and stop – installing 
 
 - **Astro, Nuxt, NestJS** – replace the "shared client file" pattern entirely (Astro integration / Nuxt module / NestJS DI).
 - **Bun, Hono on Node** – use the shared client file, but with a runtime quirk (`aj.handler()` wrapping for Bun; `HttpBindings` type for Hono on Node).
-- **Deno** – prefer `@arcjet/node` with a `node:http` server. `@arcjet/deno` is deprecated.
+- **Deno** – use `@arcjet/node` with a `node:http` server. `@arcjet/deno` was removed after 1.17.0.
 
 Everything else (Next.js, Express/Node, Fastify, SvelteKit, Remix, React Router, Hono on Bun) follows the generic patterns directly.
 
@@ -191,7 +191,7 @@ Bun.serve({
 
 ### Deno
 
-`@arcjet/deno` is **deprecated** and receives no further updates. On Deno, use `@arcjet/node` with a `node:http` server (Deno's Node.js compatibility layer). Do not start new Deno apps on `@arcjet/deno`.
+`@arcjet/deno` was **removed** after 1.17.0 (last release). On Deno, use `@arcjet/node` with a `node:http` server (Deno's Node.js compatibility layer).
 
 ### Hono
 
@@ -352,18 +352,18 @@ When present, `decision.ip.threat` is optional threat metadata (`riskLevel`, `co
 
 Available from **`@arcjet/*` 1.6.0**: SDK transports honor standard `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. Node.js proxy support depends on the Node runtime baseline in the installation table. Prefer env vars over custom code; do not log proxy URLs because they may include credentials. Advanced Node deployments can set `proxyHttpVersion: "2"` on lower-level transport options; most app integrations don't need it.
 
-## Deprecations
+## Deprecations and removals
 
-Use the current packages and rule names for new integrations.
+Don't use these in new code:
 
-- **`experimental_detectPromptInjection`** – the legacy `experimental_` alias is deprecated. Import `detectPromptInjection` directly from `@arcjet/node` / `@arcjet/next` or the adapter in use.
+- **`@arcjet/deno`** – **removed** after 1.17.0. On Deno use `@arcjet/node` with a `node:http` server. No how-to for the old package.
+- **`@arcjet/redact`** / **`@arcjet/redact-wasm`** – **removed** after 1.17.0. Do not add them to new projects; no how-to here.
+- **`experimental_detectPromptInjection`** – deprecated alias; import `detectPromptInjection` directly from `@arcjet/node` / `@arcjet/next` or the adapter in use.
 - **`ArcjetEdgeRuleReason`** – unused; ignore it in reason-handling switches.
-- **`@arcjet/deno`** – deprecated; on Deno use `@arcjet/node` with a `node:http` server. No how-to for the old package.
-- **`@arcjet/redact`** / **`@arcjet/redact-wasm`** – deprecated and no longer maintained. Do not add them to new projects; no how-to here.
 
-In `@arcjet/*` **1.11.0**, `detectPromptInjection({ threshold })` and `PromptInjectionReason.score` are **removed**, not deprecated. Only `mode` remains. Do not pass `threshold` in new code, and drop it from existing configs when you see it – especially Astro, where leftover `threshold` throws (see [Astro](#astro)). Don't read `score`; branch on `decision.reason.isPromptInjection()` / `injectionDetected`.
+In `@arcjet/*` **1.11.0**, `detectPromptInjection({ threshold })` and `PromptInjectionReason.score` are **removed**. Only `mode` remains. Do not pass `threshold` in new code, and drop it from existing configs when you see it – especially Astro, where leftover `threshold` throws (see [Astro](#astro)). Don't read `score`; branch on `decision.reason.isPromptInjection()` / `injectionDetected`.
 
-> _See the [1.17.0 release](https://github.com/arcjet/arcjet-js/releases/tag/v1.17.0) for the Deno and redact deprecations._
+> _Removals last verified against published `@arcjet/*` **1.17.0** on **December 11, 2026** (packages removed from `main` after that cut). Grep installed packages for `@deprecated` markers before relying on leftovers._
 
 ## Key patterns
 

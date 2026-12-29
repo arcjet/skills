@@ -133,11 +133,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    `actor`. Put the conversation / session id you already have on
    `guardHooks({ sessionId })`. That id is the correlation id, not
    the user. Do not use the Durable Object id or `toolCallId`.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `onGuardError: "deny"`. Ask explicitly about inbound screening
-   before the turn: failing closed there means the agent does not
-   answer, so `"allow"` is a routine and legitimate choice at that
-   one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` returns `DENY`+`ERROR` when a check cannot run — gate on
+   `conclusion === "DENY"`. To keep the agent answering during an outage,
+   proceed when `decision.reason === "ERROR"` (still block other denials).
+   Wrapper `onGuardError: "allow"` applies to helpers only, not core
+   inbound `guard()`.
 
 ## The things readers get wrong
 

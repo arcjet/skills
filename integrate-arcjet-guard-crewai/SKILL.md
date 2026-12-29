@@ -81,10 +81,12 @@ Ask only what you cannot infer from the code; suggest defaults.
    Default: none. Crew, task, and agent names are metadata, never minted
    into a correlation id. Use a caller-owned `correlation_id` /
    `arcjet_sequence`.
-4. Is an Arcjet outage unacceptable? Every helper defaults to
-   `on_guard_error="deny"`. Ask explicitly about inbound screening before
-   `crew.kickoff`: failing closed there means the crew does not run, so
-   `"allow"` is a routine and legitimate choice at that one call site.
+4. Is an Arcjet outage unacceptable for inbound screening? Core
+   `guard()` / `guard_sync()` returns `DENY`+`ERROR` when a check cannot
+   run — gate on `conclusion == "DENY"`. To keep the crew running during
+   an outage, proceed when `decision.reason == "ERROR"` (still block other
+   denials). Wrapper `on_guard_error="allow"` applies to helpers only, not
+   core inbound `guard()`.
 
 ## The things readers get wrong
 
