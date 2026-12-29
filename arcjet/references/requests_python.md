@@ -189,6 +189,7 @@ In 1.7.0, a failed live sensitive-info scan can turn an otherwise allowed reques
 ### Sensitive info on Rampart
 
 ```python
+import os
 from arcjet import Mode, arcjet, detect_sensitive_info, shield
 from arcjet_sensitive_info_rampart import rampart
 
@@ -226,7 +227,7 @@ aj = arcjet(key=os.environ["ARCJET_KEY"], rules=[...], disable_automatic_ip_dete
 decision = await aj.protect(request, ip_src=get_client_ip_from_trusted_source(request))
 ```
 
-When automatic detection is disabled, omitting `ip_src` or passing `""` raises `ArcjetMisconfiguration`. Passing a non-empty `ip_src` while automatic detection is enabled also raises. On current `main`, malformed IPv4/IPv6 values are rejected. Syntax validation does not establish provenance – do not pass a client-controlled header. This option cannot be combined with `proxies`.
+When automatic detection is disabled, omitting `ip_src` or passing `""` raises `ArcjetMisconfiguration`. Passing a non-empty `ip_src` while automatic detection is enabled also raises. Malformed IPv4/IPv6 values also raise. Syntax validation does not establish provenance – do not pass a client-controlled header. This option cannot be combined with `proxies`.
 
 ### Client IP provenance and proxy configuration
 
@@ -300,11 +301,15 @@ When a rate-limit rule is in play and the client needs to see remaining budget, 
 from arcjet import set_rate_limit_headers
 
 decision = await aj.protect(request)
-set_rate_limit_headers(response, decision)
+headers: dict[str, str] = {}
+set_rate_limit_headers(headers, decision)
 # RateLimit: limit=100, remaining=3, reset=9
 # RateLimit-Policy: 100;w=60
 if decision.is_denied():
-    raise HTTPException(status_code=429, detail="Too many requests")
+    status = 429 if decision.reason_v2.type == "RATE_LIMIT" else 403
+    # FastAPI drops headers set on an injected `response` when you raise.
+    raise HTTPException(status_code=status, detail="Denied", headers=headers)
+response.headers.update(headers)
 ```
 
 Call it after `protect()` on the response you will return – including allowed requests. The target can be a FastAPI / Starlette / Flask `response` (uses `.headers`), a Fetch-style Headers object, a Node-style `setHeader` response, or a mutable mapping.

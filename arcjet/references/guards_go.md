@@ -8,7 +8,7 @@ Guard protects code paths that do not have an HTTP request – agent tool calls,
 
 Install the current SDK with `go get github.com/arcjet/arcjet-go@latest`. It requires Go 1.26+. The examples assume **v1.5.0** or later, the first release with fail-closed Guard. Uppercase labels and the default `client.Guard` deadline need **v1.2.0**. If the project uses an older Go toolchain, warn the user and stop until it is upgraded.
 
-Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`.
+Separate modules: `github.com/arcjet/arcjet-go/agentframework` **v0.1.0** (Go 1.26+) and `github.com/arcjet/arcjet-go/sensitiveinfo/rampart`. Install with `go get ...@latest`, not by editing `go.mod`. agentframework v0.1.0 does not compile with `agent-framework-go` v0.4.0; use v0.3.1 or earlier.
 
 ## Architecture: why things go where they do
 
@@ -78,7 +78,7 @@ if !decision.IsAllowed() {
 
 If the project is pinned to Go SDK v1.4.0 or an earlier release with `HasFailedOpen()`, also reject `decision.HasFailedOpen()` before proceeding.
 
-Labels are validated as slugs: ASCII letters of either case, digits, dash (`-`), dot (`.`), and underscore (`_`), starting and ending with a letter or digit, max 256 bytes. Matched case-sensitively. Uppercase needs v1.2.0. Prefer dash/dot in new labels. Check a label you build yourself with `ValidateGuardLabel`. A valid label with no published policy can return `ALLOW` with policy status `NOT_CONFIGURED`. If the action needs that policy, also require a non-nil `decision.PolicyEvaluation` with status `arcjet.GuardPolicyStatusApplied`. `Capture` warns `AJ1023` and still sends.
+Labels are validated as slugs: ASCII letters of either case, digits, dash (`-`), dot (`.`), and underscore (`_`), starting and ending with a letter or digit, max 256 bytes. Matched case-sensitively. Uppercase needs v1.2.0. Prefer dash/dot in new labels. Check a label you build yourself with `ValidateGuardLabel`. A valid label with no published policy can return `ALLOW` with policy status `NOT_CONFIGURED`. If the action needs that policy, also require a non-nil `decision.PolicyEvaluation` with status `arcjet.GuardPolicyStatusApplied`. `Guard` with an invalid label returns a zero decision and an error wrapping `ErrGuardMisconfigured`. `Capture` returns nothing, so check its `Action` with `ValidateGuardLabel`; an empty `Action` drops the event.
 
 ## Remote policy inputs
 
@@ -112,12 +112,12 @@ An empty `Bucket` defaults to `default-token-bucket`, `default-fixed-window`, or
 
 ## Content scanning rules
 
-- `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Split long text. Optional `Billing` (`tokens`).
+- `GuardPromptInjection` – untrusted text before it reaches a model or tool argument. Max 128 KiB; a live rule denies larger text (`AJ1131`). Only the first 60,000 bytes are evaluated (warning `AJ1132`), so split long text. Optional `Billing` (`tokens`).
 - `GuardModerateContent` – evaluates the first 60 KB only (warning `AJ1142`); over 128 KiB denies (`AJ1141`). Result carries `Detected`, optional `Billing` (`text_units`), and `DetectedCategories` (`[]ModerationCategory`: `SEXUALLY_EXPLICIT`, `MISCONDUCT`, `HATE_SPEECH`, `INSULTS`, plus any future string). Scores and thresholds are never returned. Decide on `Detected`: the slice can be empty even when `Detected` is true (older server). Constants: `ModerationCategorySexuallyExplicit` and siblings. The field ships in **v1.5.0**. Use separate labels for input and output. `ExperimentalGuardModerateContent` is a deprecated alias.
 - For both: require `err == nil` and `decision.IsAllowed()`; also reject `decision.HasFailedOpen()` when supporting versions before v1.5.0. Validate that there is text to scan when the action requires it.
-- `GuardSensitiveInfo` – on-device. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **100,000** code points (v1.5.0+; was 4,096). Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
+- `GuardSensitiveInfo` – on-device. Set `Deny` or `Allow`: with neither, nothing is denied. Also set `GuardConfig.SensitiveInfoBackend`, which remote policies use for `LOCAL` inputs. Set `Backend` to one shared `rampart.New(...)`; without it only email, phone, IP, and card are detected. `MaxInputChars` defaults to **100,000** code points (v1.5.0+; was 4,096), but scan time usually applies first: `GuardAction`'s 2 s default deadline includes the scan, so long text returns `GuardUnavailableError`. Plain `Guard` puts no deadline on the scan, so give `ctx` one. Over the limit, the rule returns DENY with no detected entities, without scanning – a `LOCAL` policy input is denied the same way; in `DRY_RUN` the denial is recorded, not enforced. For longer text or PHI, send a `SERVER` input to the server-side detector (~100 KB per value, at most two values over 2 KB per call – split longer text across calls). Custom detection: `rampart.Options.Recognizers`.
 - `GuardCustom` – runs your local function and reports the result. Keep it deterministic and side-effect free.
-- One `Guard` call evaluates at most 50 rules; the rest are `NOT_RUN` with warning `AJ1003`.
+- One `Guard` call evaluates at most 50 rules; the rest are `NOT_RUN` with warning `AJ1003`. In v1.5.0+, a live rule that did not run makes the decision `DENY` with reason `ERROR`.
 
 Go has no registration / free `guard()` API. Pass the client.
 

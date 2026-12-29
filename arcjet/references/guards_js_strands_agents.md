@@ -67,7 +67,7 @@ if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
   throw new Error("message blocked");
 }
 
-const mcpTools = []; // from an MCP client you did not wrap with guardTool
+const mcpTools: any[] = []; // from an MCP client you did not wrap with guardTool
 const agent = new Agent({
   tools: [lookupOrder, ...mcpTools],
   // The agent-wide gate for the tools above that guardTool did not wrap.
@@ -76,7 +76,7 @@ const agent = new Agent({
   plugins: [
     guardHooks(arcjet, {
       action: ({ toolName }) => `${toolName}.invoked`,
-      rules: ({ toolName }) => [mcpLimit({ key: toolName, requested: 1 })],
+      rules: ({ toolName }) => [mcpLimit({ key: `${userId}:${toolName}`, requested: 1 })],
       sessionId: conversationId,
     }),
   ],

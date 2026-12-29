@@ -17,7 +17,7 @@ This is a hosted harness. Anthropic runs the agent loop and the built-in toolset
 
 Three gotchas first:
 
-1. **The real gates are inbound `user.message` and custom tools on `agent.custom_tool_use`.** `guardEvents(arcjet, { events, inbound, context }, send)` screens `user.message` **before** `sessions.events.send` — the only place a turn can be declined before the hosted harness reads the prompt, so prompt-injection rules go here. `inbound.rules` receives `{ text, events }`, not `{ prompt }`. On DENY / fail-closed unavailability it returns `{ allowed: false, outcome, message }` and does **not** call `send`. `guardCustomTool` on the hosted path is `guardCustomTool(arcjet, { event, execute, send }, policy)` when the session emits `agent.custom_tool_use`. Built-ins never enter that handler. Self-hosted `EnvironmentWorker` / `betaTool({ run })` uses the wrap form `guardCustomTool(arcjet, betaTool, policy)`. The CLI worker cannot register custom tools.
+1. **The real gates are inbound `user.message` and custom tools on `agent.custom_tool_use`.** `guardEvents(arcjet, { events, inbound, context }, send)` screens `user.message` **before** `sessions.events.send` — the only place a turn can be declined before the hosted harness reads the prompt, so prompt-injection rules go here. `inbound.rules` receives `{ text, events }`, not `{ prompt }`. On DENY / fail-closed unavailability it returns `{ allowed: false, outcome, message }` and does **not** send the `user.message` events. Any other events in the batch are still sent. `guardCustomTool` on the hosted path is `guardCustomTool(arcjet, { event, execute, send }, policy)` when the session emits `agent.custom_tool_use`. Built-ins never enter that handler. Self-hosted `EnvironmentWorker` / `betaTool({ run })` uses the wrap form `guardCustomTool(arcjet, betaTool, policy)`, which throws on DENY. The CLI worker cannot register custom tools.
 2. **`always_ask` + `user.tool_confirmation` is opt-in confirmation, not HITL-as-policy.** Permission policies apply to the agent toolset and MCP, not custom tools. Same trap as Claude Agent SDK `canUseTool`, Mastra `requireApproval`, and LangGraph `interrupt()`. Do not treat a confirmation prompt as a Guard deny.
 3. **MCP Guard only on servers you host.** Anthropic is the MCP client. You cannot intercept Anthropic-side MCP execution from this adapter. If you host the MCP server, put Guard on that server (core Guard / MCP patterns) — not `guardCustomTool`, and not Claude Agent SDK `PreToolUse`.
 
@@ -55,7 +55,7 @@ const session = await client.beta.sessions.create({
   environment_id: environmentId,
 });
 
-// Screen user.message before the hosted harness reads it. DENY does not send.
+// Screen user.message before the hosted harness reads it. DENY does not send it.
 const verdict = await guardEvents(
   arcjet,
   {
@@ -69,10 +69,10 @@ const verdict = await guardEvents(
   (body) => client.beta.sessions.events.send(session.id, body),
 );
 if (!verdict.allowed) {
-  return verdict.message;
+  throw new Error(verdict.message);
 }
 
-for await (const event of client.beta.sessions.events.stream(session.id)) {
+for await (const event of await client.beta.sessions.events.stream(session.id)) {
   if (event.type === "agent.custom_tool_use" && event.name === "lookup_order") {
     const gated = await guardCustomTool(
       arcjet,

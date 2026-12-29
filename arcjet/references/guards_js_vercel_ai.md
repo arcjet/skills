@@ -38,7 +38,7 @@ const lookupLimit = tokenBucket({
 const inbound = detectPromptInjection();
 const userId = authenticatedUserId;
 
-export async function runAgent(prompt: string) {
+export async function runAgent(prompt: string, conversationId: string) {
   const decision = await arcjet.guard({
     label: "message.received",
     actor: userId,
@@ -66,7 +66,7 @@ export async function runAgent(prompt: string) {
   );
 
   const tools = { lookupOrder };
-  const context = createAgentContext({ correlationId: userId });
+  const context = createAgentContext({ correlationId: conversationId });
 
   return generateText({
     model: "openai/gpt-4o-mini",

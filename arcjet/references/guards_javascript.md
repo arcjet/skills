@@ -26,7 +26,7 @@ Install with whichever package manager the project already uses (`npm install`, 
 npm install @arcjet/guard
 ```
 
-Requires `@arcjet/guard` ≥ 1.4.0 for basic Guard protection. The examples use 1.17.0 or later. Capture, registration, Rampart, nested metadata, and threat/billing require **`@arcjet/guard` 1.10.0**. Adapters listed as shipped in 1.11.0 remain available from 1.11.0 onward. Google ADK, TanStack AI `/v0`, and Claude Managed Agents `/v0` require **1.12.0**. TanStack AI `/v1` and Claude Managed Agents `/v1` require **1.16.0**. Uppercase labels need **1.14.1**. Claude Agent SDK result screening and an importable `validateGuardLabel` / `ArcjetInvalidLabelError` need **1.15.0** (in 1.13.0–1.14.1 both are `undefined` at runtime on Node, Deno, and Bun). `CATEGORY:AI_AGENT` / `isAiAgent` need **1.16.0**. Runtime minimums match the Arcjet JS SDK line:
+Requires `@arcjet/guard` ≥ 1.4.0 for basic Guard protection. The examples use 1.17.0 or later. Capture, registration, Rampart, nested metadata, and threat/billing require **`@arcjet/guard` 1.10.0**. Adapters listed as shipped in 1.11.0 remain available from 1.11.0 onward. Google ADK, TanStack AI `/v0`, and Claude Managed Agents `/v0` require **1.12.0**. TanStack AI `/v1` and Claude Managed Agents `/v1` require **1.16.0**. Cloudflare Think requires **1.14.0**. Uppercase labels need **1.14.1**. Claude Agent SDK result screening and an importable `validateGuardLabel` / `ArcjetInvalidLabelError` need **1.15.0** (in 1.13.0–1.14.1 both are `undefined` at runtime on Node, Deno, and Bun). `CATEGORY:AI_AGENT` / `isAiAgent` need **1.16.0**. Runtime minimums match the Arcjet JS SDK line:
 
 | Runtime            | Minimum version          |
 | ------------------ | ------------------------ |
@@ -140,7 +140,7 @@ Pass `metadata` whenever you have useful auditing context. It is nested JSON, no
 
 For a comparison of token bucket vs fixed window vs sliding window, see [Choose protections](choosing_protections.md).
 
-Key Guard-specific notes: all rate limit rules require a `key` parameter at call time (user ID, session ID, API key) – without it, limits are global across all callers. They also need a `bucket` name to avoid collisions between different rules.
+Key Guard-specific notes: all rate limit rules require a `key` parameter at call time (user ID, session ID, API key) – without it, limits are global across all callers. Set a distinct `bucket` too: two rules with the same algorithm, config, and bucket share a counter.
 
 **Picking a `key` when there's no user:** Some call sites have no per-user context – for example a stdio MCP server where the client is the only caller, or a single-tenant queue worker. Don't try to fake it by passing an empty string. Use whatever identifier actually matches the scope of the limit:
 - single-tenant worker → the deployment name or env (`process.env.HOSTNAME ?? "default"`)
@@ -152,7 +152,7 @@ The point is to be intentional. A wrong-but-explicit `key` is much easier to fix
 
 ### Prompt injection detection
 
-Use `detectPromptInjection()` on any untrusted text before it reaches a model or is used as a tool argument. This catches jailbreaks, role-play escapes, and instruction overrides. Also useful on tool call *results* when the tool fetches content from untrusted sources. Max **128 KiB** per call: larger text is a LIVE DENY (`AJ1131`); split it. Validate that there is text to scan when the action requires it. Empty text can be skipped with warning `AJ1062`.
+Use `detectPromptInjection()` on any untrusted text before it reaches a model or is used as a tool argument. This catches jailbreaks, role-play escapes, and instruction overrides. Also useful on tool call *results* when the tool fetches content from untrusted sources. Max **128 KiB** per call: larger text is a LIVE DENY (`AJ1131`); split it. Only the first **60,000 bytes** are evaluated: longer text can be allowed with warning `AJ1132`, so split it into parts of 60,000 bytes or less. Empty text is an error result (`AJ1130`), so a live rule returns `DENY` with reason `ERROR`; leave the rule out when there is no text (for example an image-only message) and the action allows that.
 
 ### Sensitive information detection
 
@@ -162,7 +162,7 @@ Without a backend only `"EMAIL"`, `"PHONE_NUMBER"`, `"IP_ADDRESS"`, `"CREDIT_CAR
 
 The rule does **not** inherit the client's `sensitiveInfoBackend`. Pass `backend` on the rule. The client option only feeds the SDK-local sensitive-info detector in a remote policy – set it (sharing one Rampart instance) when a policy uses that kind. Guard has no `sensitiveInfo` export – that is the HTTP `protect()` rule.
 
-PHI types (medical record number, health plan beneficiary number, VIN, licence plate, device identifier) are detected only by the **server-side** sensitive-info detector in a remote policy, which sends the raw value to Arcjet. A value over 2 KB can take up to 3 s there, so raise `timeoutSeconds` above 3 (default 2) or the client can time out before the detector finishes.
+PHI types (medical record number, health plan beneficiary number, VIN, licence plate, device identifier) are detected only by the **server-side** sensitive-info detector in a remote policy, which sends the raw value to Arcjet. A value over 2 KB can take up to 3 s there, so raise `timeoutSeconds` above 3 (default 2) or the client can time out before the detector finishes. Wrappers do not accept `timeoutSeconds`; use core `guard()` for these policies.
 
 JavaScript `localDetectSensitiveInfo()` works with no arguments, but always pass an explicit `allow` or `deny` so the check matches Python and is greppable. There is no `guard({ sensitiveInfo })`.
 
@@ -178,9 +178,10 @@ These produce code that runs without error and enforces nothing. Full list: http
 
 - Pass `allow` or `deny` and `backend` on every local sensitive-info rule.
 - Remote policy inputs: import `policyInput` from `@arcjet/guard` (not an adapter path) and pass `policyInput.server` / `policyInput.local` on core `guard()` and every wrapper. Generate the call from the policy in the Console so names match. A missing **required** input (`AJP1003`) or actor (`AJP1002`) makes `policyEvaluation.status` `"INCOMPLETE"`: Guard returns `DENY` with reason `ERROR` when required live evaluation cannot complete. An input the policy doesn't declare is dropped with warning `AJ1060`. Take `actor` from authenticated server context, never from a model-produced tool argument.
-- Limits: 64 inputs per call; about 100 KB per server string; 256 items and about 100 KB per list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed (`AJP1003`). At most 50 rules per `guard()`; the rest are `NOT_RUN` (`AJ1003`). Empty text to a detector is allowed unscreened (`AJ1062`).
+- Limits: 64 inputs per call; about 100 KB per server string; 256 items and about 100 KB per list (quotes, backslashes, newlines count extra). Over any limit, every live rule fails closed (`AJP1003`). At most 50 rules per `guard()`; the rest are `NOT_RUN` (`AJ1003`), and a live rule that did not run makes the decision `DENY` with reason `ERROR`. Empty text in a **policy input** is allowed unscreened (`AJ1062`); empty text to an SDK rule is an error (`AJ1130` / `AJ1140`).
 - Wrapper callbacks `rules`, `metadata`, `action`, `sessionId` must be **synchronous**; a Promise counts as a failure. `actor` / `inputs` may be async. A callback that throws or returns an unusable value does not skip Guard: it is called without that value (no local rules, default label such as `tool.invoked`), a remote DENY stands, and otherwise `onGuardError` decides (`"deny"` default blocks).
-- Warnings (`AJ1060`, `AJ1062`, `AJ1142`, `AJ1003`) reach only the SDK – the Console doesn't show them. Log `decision.warnings`.
+- Never proceed because `decision.reason === "ERROR"`. It also covers a bad key, exhausted quota, an `INCOMPLETE` policy, and a local denial made while Arcjet was unreachable, and core `guard()` can't tell them apart. To keep running through an outage, use `guardAction` (exported by every adapter path) with `onGuardError: "allow"`.
+- Warnings (`AJ1060`, `AJ1062`, `AJ1132`, `AJ1142`, `AJ1003`) reach only the SDK – the Console doesn't show them. Log `decision.warnings`.
 - On Genkit, OpenAI Agents, and Strands Agents, `guardTool` cannot infer `TInput` – annotate `rules: (input: { … }) => …`.
 - A missing decision is not a denial. Verify in Console/CLI.
 - Adapter-specific isolation / session / correlation traps live in that adapter file. Do not copy them from a sibling.
@@ -271,7 +272,7 @@ capture({ action: "refund.issued", metadata: { invoice: id } });
 
 Free `guard()` returns `DENY` with reason `ERROR` if nothing is registered. Free `capture()` drops silently. A second `registerArcjet` does not displace the first. `unregisterArcjet()` clears whatever is there – libraries must not call it.
 
-For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). In 1.17.0+ its `guard()` returns `DENY` with reason `ERROR`, because it records invocations without evaluating rules. Pass `onGuardError: "allow"` on wrappers when the test should proceed past an unavailable check.
+For tests, `registerTestClient()` from `@arcjet/guard/testing` records calls and talks to nothing. Use `using` (or `unregister()` in `finally` on Node 22). In 1.17.0+ its `guard()` returns `DENY` with reason `ERROR`, because it records invocations without evaluating rules. Wrappers deny against it even with `onGuardError: "allow"`. To test the allow-on-outage path, use a client pointed at an unreachable `baseUrl` (`launchArcjet({ key: "ajkey_test", baseUrl: "http://127.0.0.1:1" })`).
 
 ## Framework integrations
 

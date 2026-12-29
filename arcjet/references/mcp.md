@@ -85,7 +85,7 @@ Use `tools/list` to discover what the current session can call. Tool access depe
 | Area | Tools |
 | --- | --- |
 | Teams, projects, sites | `list-teams`, `list-projects`, `get-project`, `create-project`, `list-sites`, `create-site`, `get-site-key`, `get-site-quota` |
-| Credentials | `list-project-credentials`, `list-site-credentials`, `rotate-project-credential` (requires a permitted first-party session) |
+| Credentials | `list-project-credentials`, `list-site-credentials`, `rotate-*-credential`, `expire-*-credential` (not available to agent credentials) |
 | Requests | `list-requests` (`ALLOW`/`DENY`/`ERROR`), `get-request-details`, `explain-decision` |
 | Guard decisions | `list-guards` (filter by `correlationId` for one session), `get-guard` (per-rule results, matched policy, detector results) |
 | Analysis | `analyze-traffic`, `get-anomalies`, `investigate-ip`, `get-security-briefing` |
@@ -103,6 +103,8 @@ Use MCP for Guard policy authoring, session analysis, and error reports. Use the
 
 **Investigate suspicious traffic:** `analyze-traffic` → `list-requests` (DENY) → `investigate-ip` → `create-rule` (DRY_RUN) → `get-dry-run-impact` → `promote-rule`
 
+`update-rule` replaces the whole rule: read it with `list-rules` first and send every field.
+
 **Add protection without redeploying:** `create-rule` (bot/filter in DRY_RUN) → `get-dry-run-impact` → `promote-rule`
 
 ## Author a Guard policy
@@ -117,6 +119,8 @@ The Console policy editor is the main authoring surface. MCP is the agent path t
 Rules:
 
 - **Saving is publishing.** There is no draft and no rollback; to revert, edit and save again. A label is unique per site.
+- If the policy tools aren't in `tools/list`, tell the user. Don't substitute a remote filter rule.
+- To assess a dry-run policy, call `get-dry-run-impact` with `subject: guard` and `policyLabel`.
 - Start new rules in `DRY_RUN`. A live expression rule needs at least one stored test (`AJV2015`). Tests use `inputJson` and `expectRuleIds` (empty list = expect allow).
 - Application policies select by `label` / wrapper `action`. Coding-agent policies attach by **Execute on** (Tool call, Prompt, Model switch), stored as `codingAgentMoments` (for example `["tool-call"]`); publishing turns them on.
 - Coding-agent policies: start from a Console starter (`coding-agent.*`). Don't declare inputs by hand and don't copy the session-analysis Rego into a fresh policy – the starter's detector declarations are what turn on its screens. A coding-agent policy can't use a detector that runs in the SDK.

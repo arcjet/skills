@@ -67,14 +67,14 @@ if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
   throw new Error("message blocked");
 }
 
-const mcpTools = []; // from an MCP client you did not wrap with guardTool
+const mcpTools: any[] = []; // from an MCP client you did not wrap with guardTool
 await ai.generate({
   prompt: userText,
   tools: [lookupOrder, ...mcpTools],
   use: [
     guardMiddleware(arcjet, {
       action: ({ toolName }) => `${toolName}.invoked`,
-      rules: ({ toolName }) => [mcpLimit({ key: toolName, requested: 1 })],
+      rules: ({ toolName }) => [mcpLimit({ key: `${userId}:${toolName}`, requested: 1 })],
       sessionId: conversationId,
     }),
   ],

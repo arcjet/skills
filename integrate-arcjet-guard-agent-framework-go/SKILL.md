@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-agent-framework-go
 description: Integrate Arcjet Guard into Microsoft Agent Framework for Go (github.com/microsoft/agent-framework-go). Wrap a functool or MCP tool with GuardTool, guard every tool an agent can see and screen inbound text with GuardMiddleware, or guard any Go function with arcjet.GuardAction. Use when asked to add Arcjet to a Go agent built on Microsoft Agent Framework, rate limit its tools, block prompt injection, or fail closed on tool calls. This is the Go framework, not the .NET or Python Microsoft Agent Framework.
 license: Apache-2.0
-compatibility: Requires Go >= 1.26 (agentframework module requirement) and github.com/arcjet/arcjet-go/agentframework v0.1.0 or later, which requires github.com/arcjet/arcjet-go v1.0.0 or later (v1.5.0 needs Go 1.26+) and github.com/microsoft/agent-framework-go v0.1.0 or later.
+compatibility: Requires Go >= 1.26 (agentframework module requirement) and github.com/arcjet/arcjet-go/agentframework v0.1.0 or later, which requires github.com/arcjet/arcjet-go v1.0.0 or later (v1.5.0 needs Go 1.26+) and github.com/microsoft/agent-framework-go v0.1.0 to v0.3.1 (agentframework v0.1.0 does not compile with v0.4.0).
 metadata:
   author: arcjet
   type: core
@@ -102,10 +102,12 @@ Ask only what you cannot infer from the code; suggest defaults.
 1. **Labels are hardcoded.** `Action: "refund.issued"`, never
    `fmt.Sprintf`. In a `GuardTools` policy function, `switch t.Name()`.
 2. **`Action`, not `Label`.** Wrappers take `Action`; the raw
-   `GuardRequest` takes `Label`. Same slug. `ToolPolicy.Action` and
-   `InboundPolicy.Action` are validated when you build the helper, not on
-   the first call — a typo returns an error from `GuardTool` /
-   `GuardTools` / `GuardMiddleware` at startup. Check a slug you build
+   `GuardRequest` takes `Label`. Same slug. `GuardTool` and
+   `GuardTools` validate `ToolPolicy.Action`, and `GuardMiddleware`
+   validates `Inbound.Action`, when you build them. Actions returned by
+   `MiddlewareConfig.Tools` are checked only when the agent runs, and a
+   typo fails every run: pass the same policy function through
+   `GuardTools` in a test. Check a slug you build
    yourself with `arcjet.ValidateGuardLabel`.
 3. **Denial is a result.** See above.
 4. **Correlation is caller-owned.** Put it on the context, or store it on
@@ -116,6 +118,8 @@ Ask only what you cannot infer from the code; suggest defaults.
    arguments object is the value; for a scalar the framework wraps it.
 6. **Wrap once.** `GuardTools` and `GuardMiddleware` skip a tool already
    wrapped by `GuardTool`, so composing them costs one evaluation per call.
+   Apply `tool.ApprovalRequiredFunc` first and `GuardTool` outermost; the
+   reverse order hides the marker and the tool is guarded twice.
 7. **Rules are usually resolved from the arguments**, so `ToolPolicy.Rules`
    is a function, not a slice.
 8. **`success` on capture means policy judged the action**, `degraded`
@@ -127,6 +131,13 @@ Ask only what you cannot infer from the code; suggest defaults.
 go get github.com/arcjet/arcjet-go@latest
 go get github.com/arcjet/arcjet-go/agentframework@latest
 ```
+
+agentframework v0.1.0 does not compile with `agent-framework-go` v0.4.0,
+which changed the `agent.Middleware` interface. Check with
+`go list -m github.com/microsoft/agent-framework-go`. If the project uses
+v0.4.0 or later, look for a newer agentframework release first. If there
+is none, don't downgrade the framework without asking: guard the tool
+functions with `arcjet.GuardAction`, or ask the user about pinning v0.3.1.
 
 The agentframework module requires Go 1.26; the root
 `github.com/arcjet/arcjet-go` module requires Go 1.26+ from v1.4.0. If the project is on
@@ -263,7 +274,9 @@ a := anthropicprovider.NewAgent(client, anthropicprovider.AgentConfig{
 ```
 
 The middleware reaches tools from `agent.Config.Tools` and from a per-run
-`agent.WithTool`.
+`agent.WithTool`. It does not reach tools that a `ContextProvider` adds
+from its `Invoking` hook, or `toolautocall.Config.AdditionalTools`. Those
+run unguarded, so wrap them with `GuardTool` yourself.
 
 ## Step 4: Correlate
 
