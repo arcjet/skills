@@ -122,6 +122,7 @@ Launch a **sync** client at module scope for the hook path:
 import os
 from arcjet.guard import launch_arcjet_sync
 
+# Use an actor (site) key (ajkey_...), not a project key (aj_prj_key_...).
 aj = launch_arcjet_sync(key=os.environ["ARCJET_KEY"])
 ```
 

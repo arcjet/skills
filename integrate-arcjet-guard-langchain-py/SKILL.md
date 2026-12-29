@@ -123,6 +123,7 @@ Use `launch_arcjet` in async code and `launch_arcjet_sync` in sync code.
 import os
 from arcjet.guard import launch_arcjet
 
+# Use an actor (site) key (ajkey_...), not a project key (aj_prj_key_...).
 aj = launch_arcjet(key=os.environ["ARCJET_KEY"])
 ```
 

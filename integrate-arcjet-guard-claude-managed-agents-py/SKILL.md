@@ -143,6 +143,7 @@ If the agent has no guard client yet, launch one **once at module scope**:
 import os
 from arcjet.guard import launch_arcjet
 
+# Use an actor (site) key (ajkey_...), not a project key (aj_prj_key_...).
 aj = launch_arcjet(key=os.environ["ARCJET_KEY"])
 ```
 
