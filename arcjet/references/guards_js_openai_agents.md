@@ -8,7 +8,7 @@ Exports: `guardTool`, `openaiAgentsContext`. There is no unversioned `@arcjet/gu
 
 Three gotchas first:
 
-1. **Screen inbound before `run()`.** There is no `guardInbound`. SDK `inputGuardrails` / `outputGuardrails` / `defineToolInputGuardrail` / `defineToolOutputGuardrail` are the SDK's own tripwires, not Arcjet. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed: incomplete required LIVE checks return `DENY` with reason `ERROR`. Gate on `conclusion === "DENY"`; also block `hasFailedOpen()` when accepting older clients. Wrappers already default to fail-closed.
+1. **Screen inbound before `run()`.** There is no `guardInbound`. SDK `inputGuardrails` / `outputGuardrails` / `defineToolInputGuardrail` / `defineToolOutputGuardrail` are the SDK's own tripwires, not Arcjet. Call `arcjet.guard()` in the application and **act on the decision**. Proceed only on `ALLOW`. With `@arcjet/guard` before 1.17.0, also reject `decision.hasFailedOpen()`.
 2. **`needsApproval` is not a policy gate.** `needsApproval` / `requireApproval` / `onApproval` is human-in-the-loop (`result.state.approve` / `reject`). Same trap as Mastra `requireApproval`, Claude `canUseTool`, and LangGraph `interrupt()`. There is no `guardApproval`.
 3. **Deny is inside `tool({ execute })`.** After `tool()` the object is a `FunctionTool`; the runner calls `invoke`. Hosted tools, handoffs, computer / shell / apply_patch, and MCP (`mcpServers` → `mcpToFunctionTool`) skip that authored-`execute` path. `agent_tool_start` / `agent_tool_end` are void observe-only hooks. There is no `guardHooks` and no `guardToolNode`.
 
@@ -59,14 +59,8 @@ const decision = await arcjet.guard({
   rules: [inbound(userText)],
   ...openaiAgentsContext({ context: appContext, conversationId }),
 });
-if (decision.conclusion === "DENY") {
+if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
   throw new Error("message blocked");
-}
-// Older clients / residual ALLOW-with-error only.
-// To keep running during an outage, proceed when decision.reason === "ERROR"
-// (still block other DENYs); hasFailedOpen() alone no longer covers outages.
-if (decision.hasFailedOpen()) {
-  throw new Error("inbound guard unavailable");
 }
 
 await run(agent, userText, { context: appContext });

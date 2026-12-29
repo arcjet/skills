@@ -2,7 +2,7 @@
 name: integrate-arcjet-guard-strands-agents-py
 description: Integrate Arcjet Guard into Python Strands Agents — wrap authored @tool with guard_tool, and put guard_hooks on Agent(hooks=) for unwrapped / MCP tools via BeforeToolCallEvent.cancel_tool. Use when asked to add Arcjet to strands / strands-agents, rate limit those tools, screen inbound messages, or block prompt injection / PII. This is Python strands, not JS @strands-agents/sdk.
 license: Apache-2.0
-compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (pip installs 1.5.0 on 3.10). Needs official strands-agents>=1.11.0,<2 via arcjet[strands-agents] (safe extra, no chromadb). 1.11.0 is the first 1.x with BeforeToolCallEvent.cancel_tool. Requires PyPI arcjet 1.1.0.
+compatibility: Requires Python >= 3.11 for arcjet 1.7.0 (Python 3.10 resolves to arcjet 1.5.0). Needs official strands-agents>=1.11.0,<2 via arcjet[strands-agents] (safe extra, no chromadb). 1.11.0 is the first 1.x with BeforeToolCallEvent.cancel_tool. Requires PyPI arcjet 1.1.0.
 metadata:
   author: arcjet
   type: core
@@ -49,9 +49,7 @@ Do not invent a second example name.
 (or unevaluated Guard under the default `on_guard_error="deny"`). A
 string is the cancel message (JSON of `ArcjetDenialResult`); `True` uses
 Strands' default message and drops the fields. Fail closed: always set
-`cancel_tool` on error — do not leave it unset and do not raise. Same
-fail-closed default as [#196](https://github.com/arcjet/arcjet-py/pull/196):
-only `"allow"` fails open; a `DENY` always blocks. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check cannot finish); `has_failed_open()` is only true on ALLOW.
+`cancel_tool` on error — do not leave it unset and do not raise. The default blocks unavailable checks. Set `on_guard_error="allow"` only when this operation can proceed after an eligible availability failure. Service denials and completed live-rule denials still block.
 
 ## `event.interrupt()` is not a policy gate
 
@@ -63,10 +61,7 @@ There is no inbound helper and no approval helper.
 ## Screen inbound before `Agent(...)` / `__call__` / `stream_async`
 
 There is no inbound helper. Call `aj.guard(...)` in the application and
-**act on the decision**. Core `guard()` fails closed (`DENY`+`ERROR` when a required LIVE check
-cannot finish). Gate on `decision.conclusion == "DENY"`; also block
-`has_failed_open()` when accepting older clients. Wrappers already
-default to fail-closed.
+**act on the decision**. Proceed only on `ALLOW`. On arcjet 1.7.0+, an incomplete required live check produces `DENY` with reason `ERROR`. With earlier versions, also reject `decision.has_failed_open()`.
 
 ## Questions to ask the human first
 
@@ -194,10 +189,8 @@ decision = await aj.guard(
     rules=[inbound(user_text)],
     correlation_id=derived.correlation_id,
 )
-if decision.conclusion == "DENY":
+if decision.conclusion != "ALLOW" or decision.has_failed_open():
     raise RuntimeError("message blocked")
-if decision.has_failed_open():
-    raise RuntimeError("inbound guard unavailable")
 
 agent(user_text, invocation_state=invocation_state)
 ```

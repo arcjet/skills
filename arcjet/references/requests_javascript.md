@@ -9,7 +9,7 @@
 - [Choose rules](#choose-rules)
 - [Framework-specific `protect()` calls](#framework-specific-protect-calls)
 - [Decision handling](#decision-handling)
-- [Deprecations](#deprecations)
+- [Deprecations](#deprecations-and-removals)
 - [Key patterns](#key-patterns)
 
 ## What request protection is
@@ -22,7 +22,7 @@ Pick the adapter for the project's framework, then install it with whichever pac
 
 **Runtime baseline:** **Node.js `>=22.21.0 <23 || >=24.5.0`**, **Bun ≥ 1.3.0**, **Deno** `stable` / `lts`. Node 20 is end-of-life and is no longer supported by the SDK. If the project is below any of these, the install will fail or runtime behavior will misbehave – bump the runtime first.
 
-> _Version info last verified against the published `@arcjet/*` **v1.17.0** on **December 11, 2026**. The Decide timeout defaults to 2000 ms (every adapter, same as Guard). Prompt-injection `threshold` / `score` are **removed**. Numbers in the following table may drift – before relying on them, check the `package.json` of the relevant `@arcjet/*` package at https://github.com/arcjet/arcjet-js (or the published release at https://github.com/arcjet/arcjet-js/releases). Minimums tend to creep upward over time._
+> _Version info last verified against the published `@arcjet/*` **v1.17.0**. The Decide timeout defaults to 2000 ms (every adapter, same as Guard). Prompt-injection `threshold` / `score` are **removed**. Numbers in the following table may drift – before relying on them, check the `package.json` of the relevant `@arcjet/*` package at https://github.com/arcjet/arcjet-js (or the published release at https://github.com/arcjet/arcjet-js/releases). Minimums tend to creep upward over time._
 
 | Framework         | Package                                                   | Min framework version                                |
 | ----------------- | --------------------------------------------------------- | ---------------------------------------------------- |
@@ -74,15 +74,15 @@ JS adapters default the Decide API timeout to 2000 ms (1.11.0) – same as Guard
 Use `withRule()` to add route-specific rules without modifying the shared instance. Clones share the parent decision cache. Sibling `arcjet()` constructors do not – prefer `withRule()` for route extras. This keeps the base protection (`shield`) everywhere while layering additional rules per endpoint.
 
 ```typescript
-import aj from "@/lib/arcjet";
+import { aj } from "@/lib/arcjet";
 import { slidingWindow } from "@arcjet/next";
 
 const protect = aj.withRule(slidingWindow({ mode: "LIVE", interval: 60, max: 100 }));
 ```
 
-### Call `protect()` in route handlers, not middleware
+### Call `protect()` once per request
 
-Call `protect()` inside each route handler, once per request. Don't call it in Express middleware (`app.use()`) or Next.js middleware – these run on every request including static assets, and you lose the ability to apply different rules to different routes.
+Route handlers are the default because they let you apply different rules per route. If you call `protect()` in middleware, scope it to the routes you intend to protect. Skip a second call in those handlers to avoid double-counting traffic.
 
 ## Framework-specific setup
 
@@ -224,7 +224,7 @@ For rule selection and rate-limiting strategy comparisons, see [Choose protectio
 - **Rate limits** – use `characteristics: ["userId"]` to key by something other than IP.
 - **`validateEmail`** – for signup/login forms.
 - **`protectSignup`** – combined bot + email + rate limit, purpose-built for registration flows. One composite rule (unlike Python's tuple or Go's `[]Rule`).
-- **`sensitiveInfo`** – blocks PII in the text you pass as `sensitiveInfoValue`. Install `@arcjet/sensitive-info-rampart` and always pass `backend: rampart()` (on-device NER; text never leaves the process). Without a backend only `EMAIL`, `PHONE_NUMBER`, `IP_ADDRESS`, `CREDIT_CARD_NUMBER` are detectable, and listing any other type throws. `rampartEntities` lists every type Rampart detects. Custom patterns: `rampart({ recognizers: [...defaultRecognizers, myRecognizer] })` – a recognizer returns `{ start, end, type }` spans (UTF-16 offsets); `[]` means model only. PHI types (medical record number and so on) are detected only server-side, in a remote Guard policy – not by `sensitiveInfo`.
+- **`sensitiveInfo`** – blocks PII in the text you pass as `sensitiveInfoValue`. Install `@arcjet/sensitive-info-rampart` and always pass `backend: rampart()` (on-device NER; text never leaves the process). The built-in detector covers `EMAIL`, `PHONE_NUMBER`, `IP_ADDRESS`, and `CREDIT_CARD_NUMBER`. Use Rampart for its wider entity catalog or supply `detect` for custom patterns. `rampartEntities` lists every type Rampart detects. Custom patterns: `rampart({ recognizers: [...defaultRecognizers, myRecognizer] })` – a recognizer returns `{ start, end, type }` spans (UTF-16 offsets); An empty recognizer list disables optional recognizers. Native card detection still runs in 1.17.0+. The old `creditCardRecognizer` is deprecated and has been removed from `defaultRecognizers`. PHI types (medical record number and so on) are detected only server-side, in a remote Guard policy – not by `sensitiveInfo`.
   - Next.js: add `"@arcjet/sensitive-info-rampart"`, `"@huggingface/transformers"`, `"onnxruntime-node"` to `serverExternalPackages` and keep the route on `runtime = "nodejs"`. Not Edge.
   - **Length limit:** Rampart denies input over `rampart({ maxInputChars })` (default 100,000 UTF-16 code units) **without scanning any of it** – it never scans a prefix and lets the rest through. The denial has an ERROR reason: `decision.isDenied()` and `decision.reason.isError()` are true, `isSensitiveInfo()` is false, so an arm that checks only the sensitive-info reason lets it through – keep the catch-all deny. Optionally answer 413. `DRY_RUN` logs a warning and doesn't deny. The limit must be a positive integer; there is no unlimited setting. For longer text or PHI, use the server-side detector (`SERVER` input, ~100 KB per value). Don't add your own length pre-check. A custom backend declares its own limit with a `maxInputChars` property.
 - **`detectPromptInjection`** – for AI endpoints receiving user prompts. The only option is `mode`; do not pass `threshold`. Text over 128 KiB is denied in LIVE (error in DRY_RUN). A missing or empty `detectPromptInjectionMessage` returns an ERROR result, which fails open – so a forgotten message silently allows.
@@ -273,7 +273,7 @@ Order the checks like this:
    - `decision.reason.isSensitiveInfo()` → 400 ("remove it and try again"; never echo the matched text)
    - `decision.reason.isPromptInjection()` → 400 or 403 (`injectionDetected` is the verdict; there is no `score`)
 2. **Catch-all `if (decision.isDenied())` → 403.** Required. Remote rules and other denials only land here; code that checks just `reason.isBot()` / `isShield()` lets them through. Don't add a separate `isShield()` arm that also returns 403.
-3. **`decision.isErrored()`** – the SDK failed open. On routes that send text to a model or screen PII (prompt injection, sensitive info), deny with 503 unless the app can accept unchecked text. Elsewhere (Shield, bot, rate limit) log it and allow.
+3. **`decision.isErrored()`** – a check could not complete. In JavaScript, `isAllowed()` can also be true on an error decision, so check `isErrored()` explicitly. On routes that send text to a model or screen PII (prompt injection, sensitive info), deny with 503 unless the app can accept unchecked text. Elsewhere (Shield, bot, rate limit) log it and allow.
 
 ```typescript
 if (decision.isDenied()) {
@@ -289,6 +289,10 @@ if (decision.isErrored()) {
 ```
 
 Since 1.15.0, `protect()` returns an ERROR decision (fails open) instead of throwing when `key` is missing or empty, or when `characteristics` is not an array of strings. Check `isErrored()` in development so a missing `ARCJET_KEY` is visible.
+
+In 1.17.0, a live sensitive-info scan that cannot complete can turn an otherwise allowed request into an error decision. If text must stay on-device until it passes screening, run the local sensitive-info check separately before submitting that text to a remote scanner. A known live denial still blocks; a partial scan can deny when it finds prohibited data. A dry-run scan error appears in the rule results without changing the overall conclusion.
+
+Starting in 1.17.0, sensitive-info configuration rejects unknown names unless you provide a custom detector or backend. Names that resemble built-in entities are rejected even with custom detection. Use the exact built-in names. The built-in email detector requires a domain with a dot or a bracketed address literal. Match addresses like `user@localhost` with custom detection if the app accepts them.
 
 ### Correlation IDs
 
@@ -358,8 +362,6 @@ Don't use these in new code:
 - **`ArcjetEdgeRuleReason`** – unused; ignore it in reason-handling switches.
 
 In `@arcjet/*` **1.11.0**, `detectPromptInjection({ threshold })` and `PromptInjectionReason.score` are **removed**. Only `mode` remains. Do not pass `threshold` in new code, and drop it from existing configs when you see it – especially Astro, where leftover `threshold` throws (see [Astro](#astro)). Don't read `score`; branch on `decision.reason.isPromptInjection()` / `injectionDetected`.
-
-From **1.17.0**, unknown or lookalike `sensitiveInfo` entity names throw at rule creation; card detection matches the Arcjet server definition; `user@localhost` is not treated as email.
 
 > _Removals last verified against published `@arcjet/*` **1.17.0** on **December 11, 2026** (packages removed from `main` after that cut). Grep installed packages for `@deprecated` markers before relying on leftovers._
 

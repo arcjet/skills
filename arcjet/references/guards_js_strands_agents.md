@@ -8,7 +8,7 @@ Exports: `guardTool`, `guardHooks`, `strandsAgentContext`. There is no unversion
 
 Three gotchas first:
 
-1. **Screen inbound before `invoke()` / `stream()`.** There is no `guardInbound`. Middleware / model hooks are not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Core `guard()` fails closed: incomplete required LIVE checks return `DENY` with reason `ERROR`. Gate on `conclusion === "DENY"`; also block `hasFailedOpen()` when accepting older clients. Wrappers already default to fail-closed.
+1. **Screen inbound before `invoke()` / `stream()`.** There is no `guardInbound`. Middleware / model hooks are not this policy gate. Call `arcjet.guard()` in the application and **act on the decision**. Proceed only on `ALLOW`. With `@arcjet/guard` before 1.17.0, also reject `decision.hasFailedOpen()`.
 2. **`event.interrupt()` is not a policy gate.** `BeforeToolCallEvent.interrupt()` / `InterruptError` / resume is human-in-the-loop. Same trap as Mastra `requireApproval`, Claude `canUseTool`, LangGraph `interrupt()`, OpenAI Agents `needsApproval`, Genkit `interrupt()`, and LangChain `humanInTheLoopMiddleware`. There is no `guardApproval` / `guardInterrupt`.
 3. **Deny inside `guardTool` and `guardHooks`' `BeforeToolCallEvent.cancel`.** Authored `tool({ callback })` is a `FunctionTool` / `ZodTool` whose runner path is `_callback`. MCP / vended / unwrapped tools skip `guardTool`. `guardHooks` is the Plugin / invoke-wide gate for those: set `event.cancel` to the JSON string of `ArcjetDenialResult` (`HookOrder.SDK_FIRST - 1`). Do not call `event.interrupt()` to deny. Do not set `cancel: true` (that drops the fields). Do not use `BeforeToolsEvent.cancel` (that skips per-tool hooks). Do not also wrap with `@arcjet/guard/vercel-ai/v7` or `@arcjet/guard/langgraph/v1`.
 
@@ -63,14 +63,8 @@ const decision = await arcjet.guard({
   rules: [inbound(userText)],
   ...strandsAgentContext({ invocationState }),
 });
-if (decision.conclusion === "DENY") {
+if (decision.conclusion !== "ALLOW" || decision.hasFailedOpen()) {
   throw new Error("message blocked");
-}
-// Older clients / residual ALLOW-with-error only.
-// To keep running during an outage, proceed when decision.reason === "ERROR"
-// (still block other DENYs); hasFailedOpen() alone no longer covers outages.
-if (decision.hasFailedOpen()) {
-  throw new Error("inbound guard unavailable");
 }
 
 const mcpTools = []; // from an MCP client you did not wrap with guardTool
