@@ -28,7 +28,7 @@ Python Guard adapters for LangChain, CrewAI, OpenAI Agents, Claude Agent SDK, Cl
 
 ### Step 1: Check language support
 
-For coding-agent hooks, follow the hook setup in Step 3. For employee AI inventory, follow the [Discovery deployment guide](https://docs.arcjet.com/shadow-ai/deploy/). These workflows skip application SDK installation and actor-key bootstrap.
+For coding-agent hooks, follow the hook setup in Step 3. For employee AI inventory, follow the [Discovery deployment guide](https://docs.arcjet.com/shadow-ai/deploy/). Coding-agent hooks skip application SDK installation but still need an actor key (Step 2). Discovery skips both.
 
 If the project's server-side code is not JavaScript, TypeScript, Python, or Go → tell the user in chat that Arcjet doesn't support their language yet. Don't modify the project, don't write a `NOTES.md`, don't invent a package. Just say it and stop.
 
