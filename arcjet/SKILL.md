@@ -28,7 +28,7 @@ Python Guard adapters for LangChain, CrewAI, OpenAI Agents, Claude Agent SDK, Cl
 
 ### Step 1: Check language support
 
-For coding-agent hooks, follow the hook setup in Step 3. For employee AI inventory, follow the [Discovery deployment guide](https://docs.arcjet.com/shadow-ai/deploy/). These workflows skip application SDK installation and actor-key bootstrap.
+For coding-agent hooks, follow the hook setup in Step 3. For employee AI inventory, follow the [Discovery deployment guide](https://docs.arcjet.com/shadow-ai/deploy/). Coding-agent hooks skip application SDK installation but still need an actor key (Step 2). Discovery skips both.
 
 If the project's server-side code is not JavaScript, TypeScript, Python, or Go → tell the user in chat that Arcjet doesn't support their language yet. Don't modify the project, don't write a `NOTES.md`, don't invent a package. Just say it and stop.
 
@@ -86,7 +86,7 @@ Determine which protection type applies:
 
 A single project can use both – for example, request-based on API routes and Guard on agent tool calls. If the project already uses a supported agent framework, prefer the official wrapper over hand-wrapping every tool. In Python, load the dedicated skill (table below) — not a raw `guard()` around every callable, and not the JS `@arcjet/guard/...` path. In JavaScript, load fundamentals plus **exactly one** adapter from the JS table — not the sibling adapters. Cloudflare Think loads [integrate-arcjet-guard-cloudflare-think](../integrate-arcjet-guard-cloudflare-think/SKILL.md) from that table, not a `guards_js_*.md` file and not `@arcjet/guard/vercel-ai/v7`. Install published `@arcjet/guard` plus the `@cloudflare/think` peer. In Go, load the Microsoft Agent Framework skill when that framework is present; otherwise use `GuardAction` from the Go Guard reference.
 
-**Coding-agent hooks are a third path** (Claude Code, GitHub Copilot, Codex, Cursor, Muse Code). There is no SDK and no `guard()` call. Publish a coding-agent policy from a Console starter, attached to **Execute on** (Tool call, Prompt, or Model switch); publishing turns it on. Install the hooks from the vendor's page under https://docs.arcjet.com/coding-agents – copy the template, do not invent URLs. Hooks take the project key (`aj_prj_key_`, `arcjet projects get-key`) or an actor key.
+**Coding-agent hooks are a third path** (Claude Code, GitHub Copilot, Codex, Cursor, Muse Code). There is no SDK and no `guard()` call. Publish a coding-agent policy from a Console starter, attached to **Execute on** (Tool call, Prompt, or Model switch); publishing turns it on. Install the hooks from the vendor's page under https://docs.arcjet.com/coding-agents – copy the template, do not invent URLs. Hooks take an actor key (`ajkey_`, `arcjet sites get-key`) and refuse a project key (`aj_prj_key_`).
 
 - Don't add a `matcher`, a `label`, or `?surface=` to the template. A matcher hides calls from the policy; managed settings reach every surface, so a hard-coded `cli` mislabels traffic.
 - Don't read "no denials" as "working". Claude Code and Copilot HTTP hooks generally fail open on timeout, network errors, or non-2xx responses. Claude Code blocks a model switch if its `PreModelSwitch` hook times out. The documented command wrappers for Codex, Cursor, and Muse Code fail closed. See the [hook behavior reference](https://docs.arcjet.com/coding-agents/hooks/).
